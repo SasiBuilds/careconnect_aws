@@ -1,0 +1,115 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function isVerifiedVolunteer() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'volunteer' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.volunteerDetails.isVerified == true;
+    }
+
+    // Check if the requesting user is a linked caregiver for a given senior
+    function isLinkedCaregiver(seniorId) {
+      return isAuthenticated() && 
+        exists(/databases/$(database)/documents/careLinks/$(seniorId + '_' + request.auth.uid)) &&
+        get(/databases/$(database)/documents/careLinks/$(seniorId + '_' + request.auth.uid)).data.status == 'active';
+    }
+
+    // Check if user is either the senior themselves or an active linked caregiver
+    function isSeniorOrLinkedCaregiver(seniorId) {
+      return isOwner(seniorId) || isLinkedCaregiver(seniorId);
+    }
+
+    // 1. User Profiles
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow update: if isOwner(userId) || 
+        (resource.data.role == 'senior' && isLinkedCaregiver(userId));
+      allow delete: if isOwner(userId);
+    }
+
+    // 2. Caregiver-Senior Links
+    match /careLinks/{linkId} {
+      allow read: if isAuthenticated() && 
+        (request.auth.uid == resource.data.seniorId || request.auth.uid == resource.data.caregiverId);
+      allow create: if isAuthenticated() && 
+        (request.auth.uid == request.resource.data.seniorId || request.auth.uid == request.resource.data.caregiverId);
+      allow update, delete: if isAuthenticated() && 
+        (request.auth.uid == resource.data.seniorId || request.auth.uid == resource.data.caregiverId);
+    }
+
+    // 3. Single-use Invite Codes (Caregiver linking)
+    match /inviteCodes/{code} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && 
+        resource.data.isUsed == false &&
+        request.time < resource.data.expiresAt;
+      allow delete: if isAuthenticated() && request.auth.uid == resource.data.seniorId;
+    }
+
+    // 4. Medicines Collection
+    match /medicines/{medicineId} {
+      allow read: if isAuthenticated() && isSeniorOrLinkedCaregiver(resource.data.seniorId);
+      allow create: if isAuthenticated() && isSeniorOrLinkedCaregiver(request.resource.data.seniorId);
+      allow update, delete: if isAuthenticated() && isSeniorOrLinkedCaregiver(resource.data.seniorId);
+    }
+
+    // 5. Medication Logs (Adherence tracking)
+    match /medicationLogs/{logId} {
+      allow read: if isAuthenticated() && isSeniorOrLinkedCaregiver(resource.data.seniorId);
+      allow create: if isAuthenticated() && isSeniorOrLinkedCaregiver(request.resource.data.seniorId);
+      allow update: if isAuthenticated() && isSeniorOrLinkedCaregiver(resource.data.seniorId);
+      allow delete: if isAuthenticated() && isOwner(resource.data.seniorId);
+    }
+
+    // 6. SOS Emergency Alerts
+    match /sosAlerts/{alertId} {
+      allow read: if isAuthenticated() && (isSeniorOrLinkedCaregiver(resource.data.seniorId) || isVerifiedVolunteer());
+      allow create: if isAuthenticated() && isOwner(request.resource.data.seniorId);
+      allow update: if isAuthenticated() && (isSeniorOrLinkedCaregiver(resource.data.seniorId) || isVerifiedVolunteer());
+      allow delete: if isAuthenticated() && isOwner(resource.data.seniorId);
+    }
+
+    // 7. Senior Daily Wellness Check-ins
+    match /checkIns/{checkInId} {
+      allow read: if isAuthenticated() && isSeniorOrLinkedCaregiver(resource.data.seniorId);
+      allow create: if isAuthenticated() && isOwner(request.resource.data.seniorId);
+      allow update: if isAuthenticated() && isOwner(resource.data.seniorId);
+      allow delete: if isAuthenticated() && isOwner(resource.data.seniorId);
+    }
+
+    // 8. Family Feed & Photos
+    match /familyPosts/{postId} {
+      allow read: if isAuthenticated() && isSeniorOrLinkedCaregiver(resource.data.seniorId);
+      allow create: if isAuthenticated() && isSeniorOrLinkedCaregiver(request.resource.data.seniorId);
+      allow update, delete: if isAuthenticated() && 
+        (request.auth.uid == resource.data.authorId || isOwner(resource.data.seniorId));
+    }
+
+    // 9. Community Volunteer Assistance Tasks
+    match /volunteerTasks/{taskId} {
+      allow read: if isAuthenticated() && (
+        isSeniorOrLinkedCaregiver(resource.data.seniorId) ||
+        (isVerifiedVolunteer() && (resource.data.status == 'open' || resource.data.volunteerId == request.auth.uid))
+      );
+      allow create: if isAuthenticated() && isSeniorOrLinkedCaregiver(request.resource.data.seniorId);
+      allow update: if isAuthenticated() && (
+        isSeniorOrLinkedCaregiver(resource.data.seniorId) ||
+        (isVerifiedVolunteer() && (resource.data.status == 'open' || resource.data.volunteerId == request.auth.uid))
+      );
+      allow delete: if isAuthenticated() && isSeniorOrLinkedCaregiver(resource.data.seniorId);
+    }
+  }
+}

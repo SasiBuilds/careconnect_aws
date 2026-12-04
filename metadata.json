@@ -1,0 +1,6 @@
+{
+  "name": "CareConnect",
+  "description": "Elder care and safety companion with real-time SOS escalation, medicine schedule adherence, senior-friendly multilingual interface, caregiver linking, and doctor summary.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

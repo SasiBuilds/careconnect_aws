@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "users": {
+      "title": "User",
+      "description": "User account profiles for seniors, caregivers, and verified volunteers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "phone": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["senior", "caregiver", "volunteer"] },
+        "language": { "type": "string", "enum": ["en", "te", "hi"] },
+        "bloodGroup": { "type": "string" },
+        "emergencyContacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "relationship": { "type": "string" },
+              "phone": { "type": "string" },
+              "isPrimary": { "type": "boolean" }
+            }
+          }
+        },
+        "chronicConditions": { "type": "array", "items": { "type": "string" } },
+        "allergies": { "type": "array", "items": { "type": "string" } },
+        "doctorInfo": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "hospital": { "type": "string" },
+            "phone": { "type": "string" },
+            "nextAppointment": { "type": "string" }
+          }
+        },
+        "volunteerDetails": {
+          "type": "object",
+          "properties": {
+            "isVerified": { "type": "boolean" },
+            "badgeNumber": { "type": "string" },
+            "neighborhood": { "type": "string" },
+            "radiusKm": { "type": "number" },
+            "skills": { "type": "array", "items": { "type": "string" } },
+            "isAvailable": { "type": "boolean" },
+            "completedTasksCount": { "type": "number" },
+            "hoursContributed": { "type": "number" }
+          }
+        },
+        "createdAt": { "type": "string" },
+        "lastActiveAt": { "type": "string" }
+      },
+      "required": ["id", "phone", "name", "role"]
+    },
+    "careLinks": {
+      "title": "CareLink",
+      "description": "Bidirectional verified relationship between a senior and their caregiver",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "seniorId": { "type": "string" },
+        "seniorName": { "type": "string" },
+        "seniorPhone": { "type": "string" },
+        "caregiverId": { "type": "string" },
+        "caregiverName": { "type": "string" },
+        "caregiverPhone": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "linkedAt": { "type": "string" }
+      },
+      "required": ["id", "seniorId", "caregiverId", "status"]
+    },
+    "inviteCodes": {
+      "title": "InviteCode",
+      "description": "Time-limited single-use code for secure caregiver-senior linking",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "seniorId": { "type": "string" },
+        "seniorName": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "expiresAt": { "type": "string" },
+        "isUsed": { "type": "boolean" },
+        "usedByCaregiverId": { "type": "string" }
+      },
+      "required": ["code", "seniorId", "expiresAt", "isUsed"]
+    },
+    "medicines": {
+      "title": "Medicine",
+      "description": "Prescription schedule and medicine inventory for a senior",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "seniorId": { "type": "string" },
+        "name": { "type": "string" },
+        "dosage": { "type": "string" },
+        "scheduleTimes": { "type": "array", "items": { "type": "string" } },
+        "mealTiming": { "type": "string", "enum": ["before", "after", "with", "any"] },
+        "instructions": { "type": "string" },
+        "color": { "type": "string" },
+        "inventoryRemaining": { "type": "number" },
+        "refillThreshold": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "seniorId", "name", "dosage", "scheduleTimes"]
+    },
+    "medicationLogs": {
+      "title": "MedicationLog",
+      "description": "Individual dose intake records with local IST date tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "seniorId": { "type": "string" },
+        "medicineId": { "type": "string" },
+        "medicineName": { "type": "string" },
+        "dosage": { "type": "string" },
+        "scheduledTime": { "type": "string" },
+        "recordedAt": { "type": "string" },
+        "localDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["taken", "skipped", "delayed"] },
+        "notes": { "type": "string" }
+      },
+      "required": ["id", "seniorId", "medicineId", "scheduledTime", "localDate", "status"]
+    },
+    "sosAlerts": {
+      "title": "SOSAlert",
+      "description": "Emergency alert incident records with live delivery status and responder acknowledgment",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "seniorId": { "type": "string" },
+        "seniorName": { "type": "string" },
+        "seniorPhone": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "status": { "type": "string", "enum": ["triggered", "delivering", "delivered", "acknowledged", "resolved", "cancelled"] },
+        "location": {
+          "type": "object",
+          "properties": {
+            "lat": { "type": "number" },
+            "lng": { "type": "number" },
+            "accuracy": { "type": "number" },
+            "address": { "type": "string" }
+          }
+        },
+        "batteryLevel": { "type": "number" },
+        "contactsNotified": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "phone": { "type": "string" },
+              "status": { "type": "string", "enum": ["queued", "sent", "delivered", "failed"] },
+              "timestamp": { "type": "string" }
+            }
+          }
+        },
+        "caregiverAcknowledgment": {
+          "type": "object",
+          "properties": {
+            "caregiverId": { "type": "string" },
+            "caregiverName": { "type": "string" },
+            "responderRole": { "type": "string", "enum": ["caregiver", "volunteer"] },
+            "timestamp": { "type": "string" },
+            "message": { "type": "string" },
+            "etaMinutes": { "type": "number" }
+          }
+        }
+      },
+      "required": ["id", "seniorId", "timestamp", "status"]
+    },
+    "checkIns": {
+      "title": "CheckIn",
+      "description": "Daily senior wellness check-in records",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "seniorId": { "type": "string" },
+        "localDate": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "status": { "type": "string", "enum": ["great", "okay", "unwell"] },
+        "note": { "type": "string" },
+        "caregiverAlerted": { "type": "boolean" }
+      },
+      "required": ["id", "seniorId", "localDate", "status"]
+    },
+    "familyPosts": {
+      "title": "FamilyPost",
+      "description": "Family photos and loving notes shared to senior's screen",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "seniorId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "message": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "reactions": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "seniorId", "authorName", "message", "createdAt"]
+    },
+    "volunteerTasks": {
+      "title": "VolunteerTask",
+      "description": "Community volunteer assistance tasks requested by seniors or caregivers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "seniorId": { "type": "string" },
+        "seniorName": { "type": "string" },
+        "seniorPhone": { "type": "string" },
+        "neighborhood": { "type": "string" },
+        "requestedById": { "type": "string" },
+        "requestedByRole": { "type": "string", "enum": ["senior", "caregiver"] },
+        "category": { "type": "string", "enum": ["pharmacy", "groceries", "hospital_escort", "companionship", "tech_help"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "urgency": { "type": "string", "enum": ["routine", "soon", "urgent"] },
+        "preferredTime": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "accepted", "in_progress", "completed", "cancelled"] },
+        "volunteerId": { "type": "string" },
+        "volunteerName": { "type": "string" },
+        "volunteerPhone": { "type": "string" },
+        "completionNotes": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "acceptedAt": { "type": "string" },
+        "completedAt": { "type": "string" }
+      },
+      "required": ["id", "seniorId", "category", "title", "status", "createdAt"]
+    }
+  }
+}
