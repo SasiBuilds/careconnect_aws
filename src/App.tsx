@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Heart,
   Home,
@@ -15,17 +15,23 @@ import {
   ClipboardList,
   CheckCircle2,
   Clock,
+  AlertTriangle,
+  RefreshCw,
+  X,
 } from 'lucide-react';
 import {
   UserProfile,
   UserRole,
   SupportedLanguage,
+  CareLink,
+  EmergencyContact,
   Medicine,
   MedicationLog,
   SOSAlert,
   CheckIn,
   FamilyPost,
   VolunteerTask,
+  PersistedNotification,
 } from './types';
 import { storageService } from './services/storageService';
 import { getTranslation } from './utils/translations';
@@ -42,10 +48,40 @@ import { VolunteerModule, VolunteerSectionId } from './modules/volunteer/Volunte
 
 type AppViewMode = 'landing' | 'login' | 'app';
 
+const ACTIVE_SOS_STATUS_SET = new Set([
+  'triggered',
+  'delivering',
+  'delivered',
+  'partial_failure',
+  'failed',
+  'acknowledged',
+]);
+
+function mapNotificationSection(
+  type: PersistedNotification['type'],
+  role: UserRole
+): string {
+  switch (type) {
+    case 'sos':
+      return 'dashboard';
+    case 'missed_dose':
+    case 'low_stock':
+      return role === 'senior' ? 'medicines' : role === 'caregiver' ? 'prescriptions' : 'dashboard';
+    case 'check_in':
+      return role === 'senior' ? 'health' : 'dashboard';
+    case 'volunteer':
+      return role === 'volunteer' ? 'open' : 'volunteer';
+    case 'family':
+      return 'family';
+    default:
+      return 'dashboard';
+  }
+}
+
 export default function App() {
   const [viewMode, setViewMode] = useState<AppViewMode>('landing');
   const [preselectedRole, setPreselectedRole] = useState<UserRole>('senior');
-  const [currentRole, setCurrentRole] = useState<UserRole>('senior');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [language, setLanguage] = useState<SupportedLanguage>('te');
   const [highContrast, setHighContrast] = useState(false);
 
@@ -54,11 +90,12 @@ export default function App() {
   const [caregiverSection, setCaregiverSection] = useState<CaregiverSectionId>('dashboard');
   const [volunteerSection, setVolunteerSection] = useState<VolunteerSectionId>('dashboard');
 
-  // Core entities
+  // Authenticated User & Role-Scoped Domain Entities
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [seniorProfile, setSeniorProfile] = useState<UserProfile | null>(null);
-  const [caregiverProfile, setCaregiverProfile] = useState<UserProfile | null>(null);
-  const [volunteerProfile, setVolunteerProfile] = useState<UserProfile | null>(null);
+  const [careLinks, setCareLinks] = useState<CareLink[]>([]);
+  const [selectedSeniorId, setSelectedSeniorId] = useState<string | null>(null);
+  const [linkedSeniorProfile, setLinkedSeniorProfile] = useState<UserProfile | null>(null);
+  const [emergencyContacts, setEmergencyContacts] = useState<EmergencyContact[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [logs, setLogs] = useState<MedicationLog[]>([]);
   const [activeSOS, setActiveSOS] = useState<SOSAlert | null>(null);
@@ -66,72 +103,242 @@ export default function App() {
   const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
   const [familyPosts, setFamilyPosts] = useState<FamilyPost[]>([]);
   const [volunteerTasks, setVolunteerTasks] = useState<VolunteerTask[]>([]);
+  const [persistedNotifications, setPersistedNotifications] = useState<PersistedNotification[]>([]);
 
-  // Modals & Notifications
+  // Modals, Loading, Error & Notification State
   const [showAIModal, setShowAIModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [initError, setInitError] = useState<string | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [initialDataLoaded, setInitialDataLoaded] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
   const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(new Set());
+
+  const currentUserRef = useRef<UserProfile | null>(null);
+  const selectedSeniorIdRef = useRef<string | null>(null);
+  const viewModeRef = useRef<AppViewMode>('landing');
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  useEffect(() => {
+    selectedSeniorIdRef.current = selectedSeniorId;
+  }, [selectedSeniorId]);
+
+  useEffect(() => {
+    viewModeRef.current = viewMode;
+  }, [viewMode]);
 
   const t = getTranslation(language);
 
-  const loadData = useCallback(async (sid: string) => {
-    try {
-      const [meds, logList, activeAlert, allAlerts, checkInList, posts, tasks] = await Promise.all([
-        storageService.getMedicines(sid),
-        storageService.getMedicationLogs(sid),
-        storageService.getActiveSOS(sid),
-        storageService.getAllActiveSOS(),
-        storageService.getCheckIns(sid),
-        storageService.getFamilyPosts(sid),
-        storageService.getVolunteerTasks(),
-      ]);
-
-      setMedicines(meds);
-      setLogs(logList);
-      setActiveSOS(activeAlert);
-      setActiveSOSList(allAlerts);
-      setCheckIns(checkInList);
-      setFamilyPosts(posts);
-      setVolunteerTasks(tasks);
-    } catch (e) {
-      console.error('Error fetching data:', e);
-    }
+  const clearDomainState = useCallback(() => {
+    setCareLinks([]);
+    setSelectedSeniorId(null);
+    setLinkedSeniorProfile(null);
+    setEmergencyContacts([]);
+    setMedicines([]);
+    setLogs([]);
+    setActiveSOS(null);
+    setActiveSOSList([]);
+    setCheckIns([]);
+    setFamilyPosts([]);
+    setVolunteerTasks([]);
+    setPersistedNotifications([]);
+    setReadNotificationIds(new Set());
+    setInitialDataLoaded(false);
+    setDataError(null);
   }, []);
 
-  useEffect(() => {
-    const init = async () => {
-      try {
-        const [seniorUser, caregiverUser, volunteerUser] = await Promise.all([
-          storageService.getCurrentUser('senior-001'),
-          storageService.getCurrentUser('caregiver-001'),
-          storageService.getCurrentUser('volunteer-001'),
-        ]);
-        if (seniorUser) {
-          setSeniorProfile(seniorUser);
-          setCurrentUser(seniorUser);
-          if (seniorUser.language) setLanguage(seniorUser.language);
-        }
-        if (caregiverUser) setCaregiverProfile(caregiverUser);
-        if (volunteerUser) setVolunteerProfile(volunteerUser);
+  const loadRoleData = useCallback(
+    async (user: UserProfile, preferredSeniorId?: string | null) => {
+      setDataLoading(true);
+      setDataError(null);
 
-        await loadData('senior-001');
-      } catch (e) {
-        console.error('Init error:', e);
+      try {
+        if (user.role === 'senior') {
+          const [
+            meds,
+            logList,
+            activeAlert,
+            checkInList,
+            posts,
+            tasks,
+            contacts,
+            links,
+            notifList,
+          ] = await Promise.all([
+            storageService.getMedicines(user.id),
+            storageService.getMedicationLogs(user.id),
+            storageService.getActiveSOS(user.id),
+            storageService.getCheckIns(user.id),
+            storageService.getFamilyPosts(user.id),
+            storageService.getVolunteerTasks({ seniorId: user.id }),
+            storageService.getEmergencyContacts(user.id),
+            storageService.getCareLinks(),
+            storageService.getNotifications(),
+          ]);
+
+          setSelectedSeniorId(user.id);
+          setLinkedSeniorProfile(user);
+          setMedicines(meds);
+          setLogs(logList);
+          setActiveSOS(activeAlert);
+          setActiveSOSList([]);
+          setCheckIns(checkInList);
+          setFamilyPosts(posts);
+          setVolunteerTasks(tasks);
+          setEmergencyContacts(contacts);
+          setCareLinks(links);
+          setPersistedNotifications(notifList);
+          return;
+        }
+
+        if (user.role === 'caregiver') {
+          const [links, notifList] = await Promise.all([
+            storageService.getCareLinks(),
+            storageService.getNotifications(),
+          ]);
+
+          const activeLinks = links.filter((l) => l.status === 'active');
+          const resolvedPreferred =
+            preferredSeniorId && activeLinks.some((l) => l.seniorId === preferredSeniorId)
+              ? preferredSeniorId
+              : activeLinks[0]?.seniorId || null;
+
+          setCareLinks(activeLinks);
+          setSelectedSeniorId(resolvedPreferred);
+          setPersistedNotifications(notifList);
+          setActiveSOSList([]);
+
+          if (!resolvedPreferred) {
+            setLinkedSeniorProfile(null);
+            setEmergencyContacts([]);
+            setMedicines([]);
+            setLogs([]);
+            setActiveSOS(null);
+            setCheckIns([]);
+            setFamilyPosts([]);
+            setVolunteerTasks([]);
+            return;
+          }
+
+          const [meds, logList, activeAlert, checkInList, posts, tasks, contacts, summary] =
+            await Promise.all([
+              storageService.getMedicines(resolvedPreferred),
+              storageService.getMedicationLogs(resolvedPreferred),
+              storageService.getActiveSOS(resolvedPreferred),
+              storageService.getCheckIns(resolvedPreferred),
+              storageService.getFamilyPosts(resolvedPreferred),
+              storageService.getVolunteerTasks({ seniorId: resolvedPreferred }),
+              storageService.getEmergencyContacts(resolvedPreferred),
+              storageService.getDoctorSummary(resolvedPreferred).catch(() => null),
+            ]);
+
+          const matchedLink = activeLinks.find((l) => l.seniorId === resolvedPreferred);
+          const resolvedSenior: UserProfile | null =
+            summary?.senior ||
+            (matchedLink
+              ? {
+                  id: matchedLink.seniorId,
+                  name: matchedLink.seniorName,
+                  phone: matchedLink.seniorPhone,
+                  role: 'senior',
+                  language: 'te',
+                  emergencyContacts: contacts,
+                  createdAt: matchedLink.linkedAt,
+                }
+              : null);
+
+          setLinkedSeniorProfile(resolvedSenior);
+          setMedicines(meds);
+          setLogs(logList);
+          setActiveSOS(activeAlert);
+          setCheckIns(checkInList);
+          setFamilyPosts(posts);
+          setVolunteerTasks(tasks);
+          setEmergencyContacts(contacts);
+          return;
+        }
+
+        // Volunteer role
+        const canPollSos = Boolean(
+          user.volunteerDetails?.isVerified && user.volunteerDetails?.isAvailable
+        );
+        const [tasks, alerts, notifList] = await Promise.all([
+          storageService.getVolunteerTasks(),
+          canPollSos ? storageService.getAllActiveSOS() : Promise.resolve([]),
+          storageService.getNotifications(),
+        ]);
+
+        setCareLinks([]);
+        setSelectedSeniorId(null);
+        setLinkedSeniorProfile(null);
+        setEmergencyContacts([]);
+        setMedicines([]);
+        setLogs([]);
+        setActiveSOS(null);
+        setCheckIns([]);
+        setFamilyPosts([]);
+        setVolunteerTasks(tasks);
+        setActiveSOSList(alerts);
+        setPersistedNotifications(notifList);
+      } catch (err: any) {
+        if (err?.status === 401) {
+          setCurrentUser(null);
+          clearDomainState();
+          setViewMode('login');
+          return;
+        }
+        setDataError(err?.message || 'Could not load your dashboard data. Please retry.');
       } finally {
-        setLoadingInitial(false);
+        setDataLoading(false);
+        setInitialDataLoaded(true);
       }
-    };
-    init();
+    },
+    [clearDomainState]
+  );
+
+  const bootstrapSession = useCallback(async () => {
+    setLoadingInitial(true);
+    setInitError(null);
+    try {
+      const user = await storageService.getCurrentUser();
+      if (user) {
+        setCurrentUser(user);
+        if (user.language) setLanguage(user.language);
+        setViewMode('app');
+        await loadRoleData(user);
+      } else {
+        setCurrentUser(null);
+        clearDomainState();
+        setViewMode('landing');
+      }
+    } catch (err: any) {
+      setInitError(err?.message || 'Unable to connect to CareConnect server.');
+    } finally {
+      setLoadingInitial(false);
+    }
+  }, [clearDomainState, loadRoleData]);
+
+  useEffect(() => {
+    bootstrapSession();
 
     const unsubscribe = storageService.subscribe(() => {
-      loadData('senior-001');
+      const activeUser = currentUserRef.current;
+      if (activeUser && storageService.isAuthenticated() && viewModeRef.current === 'app') {
+        loadRoleData(activeUser, selectedSeniorIdRef.current);
+      }
     });
 
     return () => unsubscribe();
-  }, [loadData]);
+  }, [bootstrapSession, loadRoleData]);
 
+  // Background polling for real-time SOS alerts, notifications, and volunteer board updates
   useEffect(() => {
+    if (!currentUser || viewMode !== 'app') return;
+
     let isMounted = true;
     let inFlight = false;
 
@@ -139,112 +346,133 @@ export default function App() {
       if (inFlight || !isMounted) return;
       inFlight = true;
       try {
-        const [latestSOS, allAlerts, tasks] = await Promise.all([
-          storageService.getActiveSOS('senior-001'),
-          storageService.getAllActiveSOS(),
-          storageService.getVolunteerTasks(),
-        ]);
-        if (!isMounted) return;
-        setActiveSOS(latestSOS);
-        setActiveSOSList(allAlerts);
-        setVolunteerTasks(tasks);
-      } catch (e) {
-        console.warn('Background poll skipped due to transient network error:', e);
+        if (currentUser.role === 'volunteer') {
+          const canPollSos = Boolean(
+            currentUser.volunteerDetails?.isVerified && currentUser.volunteerDetails?.isAvailable
+          );
+          const [allAlerts, tasks, notifList] = await Promise.all([
+            canPollSos ? storageService.getAllActiveSOS() : Promise.resolve([]),
+            storageService.getVolunteerTasks(),
+            storageService.getNotifications(),
+          ]);
+          if (!isMounted) return;
+          setActiveSOSList(allAlerts);
+          setVolunteerTasks(tasks);
+          setPersistedNotifications(notifList);
+        } else if (currentUser.role === 'senior') {
+          const [latestSOS, tasks, notifList] = await Promise.all([
+            storageService.getActiveSOS(currentUser.id),
+            storageService.getVolunteerTasks({ seniorId: currentUser.id }),
+            storageService.getNotifications(),
+          ]);
+          if (!isMounted) return;
+          setActiveSOS(latestSOS);
+          setVolunteerTasks(tasks);
+          setPersistedNotifications(notifList);
+        } else if (currentUser.role === 'caregiver') {
+          const targetSid = selectedSeniorIdRef.current;
+          if (targetSid) {
+            const [latestSOS, tasks, notifList] = await Promise.all([
+              storageService.getActiveSOS(targetSid),
+              storageService.getVolunteerTasks({ seniorId: targetSid }),
+              storageService.getNotifications(),
+            ]);
+            if (!isMounted) return;
+            setActiveSOS(latestSOS);
+            setVolunteerTasks(tasks);
+            setPersistedNotifications(notifList);
+          } else {
+            const notifList = await storageService.getNotifications();
+            if (!isMounted) return;
+            setPersistedNotifications(notifList);
+          }
+        }
+      } catch {
+        // Non-blocking background poll
       } finally {
         inFlight = false;
       }
-    }, 3000);
+    }, 5000);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [currentUser, viewMode]);
 
-  const handleRoleToggle = (role: UserRole) => {
+  const handleUserAuthenticated = async (user: UserProfile) => {
     stopSpeaking();
-    setCurrentRole(role);
-    if (role === 'senior' && seniorProfile) {
-      setCurrentUser(seniorProfile);
-    } else if (role === 'caregiver' && caregiverProfile) {
-      setCurrentUser(caregiverProfile);
-    } else if (role === 'volunteer' && volunteerProfile) {
-      setCurrentUser(volunteerProfile);
-    }
-  };
-
-  const handleUserAuthenticated = (user: UserProfile) => {
-    const targetRole = user.role || preselectedRole;
+    setInitialDataLoaded(false);
     setCurrentUser(user);
-    setCurrentRole(targetRole);
-    if (targetRole === 'senior') {
-      setSeniorProfile(user);
-      setSeniorSection('dashboard');
-    } else if (targetRole === 'caregiver') {
-      setCaregiverProfile(user);
-      setCaregiverSection('dashboard');
-    } else {
-      setVolunteerProfile(user);
-      setVolunteerSection('dashboard');
-    }
+    if (user.role === 'senior') setSeniorSection('dashboard');
+    else if (user.role === 'caregiver') setCaregiverSection('dashboard');
+    else setVolunteerSection('dashboard');
     if (user.language) setLanguage(user.language);
     setViewMode('app');
+    await loadRoleData(user);
   };
 
-  const activeSeniorId = seniorProfile?.id || 'senior-001';
-  const defaultSeniorUser: UserProfile = seniorProfile || {
-    id: activeSeniorId,
-    phone: '+919876543210',
-    name: 'Rama Rao Garu',
-    role: 'senior',
-    language: 'te',
-    emergencyContacts: [],
-    createdAt: new Date().toISOString(),
+  const handleSignOut = async () => {
+    stopSpeaking();
+    try {
+      await storageService.logout();
+    } catch {
+      // Clear local session state even if network request fails
+    }
+    setCurrentUser(null);
+    clearDomainState();
+    setShowAIModal(false);
+    setShowAuthModal(false);
+    setViewMode('landing');
   };
 
-  const defaultCaregiverUser: UserProfile =
-    currentUser?.role === 'caregiver'
-      ? currentUser
-      : caregiverProfile || {
-          id: 'caregiver-001',
-          phone: '+919848022338',
-          name: 'Priya Rao',
-          role: 'caregiver',
-          language: 'en',
-          emergencyContacts: [],
-          createdAt: new Date().toISOString(),
-        };
+  const handleLanguageChange = (nextLang: SupportedLanguage) => {
+    setLanguage(nextLang);
+    if (currentUser && storageService.isAuthenticated()) {
+      storageService
+        .updateUserProfile({ language: nextLang })
+        .then((updated) => setCurrentUser(updated))
+        .catch(() => {
+          // Keep UI language change active even if offline
+        });
+    }
+  };
 
-  const defaultVolunteerUser: UserProfile =
-    currentUser?.role === 'volunteer'
-      ? currentUser
-      : volunteerProfile || {
-          id: 'volunteer-001',
-          phone: '+919848077889',
-          name: 'Karthikeya Sharma',
-          role: 'volunteer',
-          language: 'en',
-          emergencyContacts: [],
-          volunteerDetails: {
-            isVerified: true,
-            badgeNumber: 'CC-VOL-408',
-            neighborhood: 'Banjara Hills, Hyderabad',
-            radiusKm: 5,
-            skills: ['Pharmacy Pickup', 'Hospital Escort', 'First Aid Certified'],
-            isAvailable: true,
-            completedTasksCount: 14,
-            hoursContributed: 28,
-          },
-          createdAt: new Date().toISOString(),
-        };
+  const handleSelectSenior = (seniorId: string) => {
+    setInitialDataLoaded(false);
+    setSelectedSeniorId(seniorId);
+    if (currentUser && currentUser.role === 'caregiver') {
+      loadRoleData(currentUser, seniorId);
+    }
+  };
+
+  const refreshActiveData = useCallback(() => {
+    if (currentUser) {
+      loadRoleData(currentUser, selectedSeniorIdRef.current);
+    }
+  }, [currentUser, loadRoleData]);
+
+  const currentRole: UserRole = currentUser?.role || 'senior';
 
   const navItems: SidebarNavItem[] = useMemo(() => {
     if (currentRole === 'senior') {
       return [
-        { id: 'dashboard', label: language === 'te' ? 'డాష్‌బోర్డ్' : language === 'hi' ? 'डैशबोर्ड' : 'Dashboard', icon: <Home className="w-4 h-4" /> },
-        { id: 'health', label: language === 'te' ? 'ఆరోగ్యం' : language === 'hi' ? 'स्वास्थ्य' : 'Health', icon: <HeartPulse className="w-4 h-4" /> },
+        {
+          id: 'dashboard',
+          label: t.navDashboard,
+          icon: <Home className="w-4 h-4" />,
+        },
+        {
+          id: 'health',
+          label: t.navHealth,
+          icon: <HeartPulse className="w-4 h-4" />,
+        },
         { id: 'medicines', label: t.navMeds, icon: <Pill className="w-4 h-4" /> },
-        { id: 'volunteer', label: language === 'te' ? 'వాలంటీర్ సహాయం' : language === 'hi' ? 'स्वयंसेवक सहायता' : 'Volunteer Help', icon: <HandHelping className="w-4 h-4" /> },
+        {
+          id: 'volunteer',
+          label: t.navVolunteerHelp,
+          icon: <HandHelping className="w-4 h-4" />,
+        },
         { id: 'family', label: t.navFamily, icon: <Users className="w-4 h-4" /> },
         { id: 'ai', label: t.navAI, icon: <Bot className="w-4 h-4" /> },
       ];
@@ -252,31 +480,46 @@ export default function App() {
 
     if (currentRole === 'caregiver') {
       return [
-        { id: 'dashboard', label: 'Dashboard', icon: <Home className="w-4 h-4" /> },
-        { id: 'prescriptions', label: 'Prescriptions', icon: <Pill className="w-4 h-4" /> },
-        { id: 'volunteer', label: 'Volunteer Dispatch', icon: <HandHelping className="w-4 h-4" /> },
-        { id: 'family', label: 'Family & Linking', icon: <Users className="w-4 h-4" /> },
+        { id: 'dashboard', label: t.navDashboard, icon: <Home className="w-4 h-4" /> },
+        { id: 'prescriptions', label: t.navPrescriptions, icon: <Pill className="w-4 h-4" /> },
+        { id: 'volunteer', label: t.navVolunteerDispatch, icon: <HandHelping className="w-4 h-4" /> },
+        { id: 'family', label: t.navFamilyLinking, icon: <Users className="w-4 h-4" /> },
       ];
     }
 
     const openCount = volunteerTasks.filter((task) => task.status === 'open').length;
     const mineCount = volunteerTasks.filter(
-      (task) => task.volunteerId === defaultVolunteerUser.id && (task.status === 'accepted' || task.status === 'in_progress')
+      (task) =>
+        currentUser &&
+        task.volunteerId === currentUser.id &&
+        (task.status === 'accepted' || task.status === 'in_progress')
     ).length;
 
     return [
-      { id: 'dashboard', label: 'Overview', icon: <Home className="w-4 h-4" /> },
-      { id: 'open', label: 'Open Requests', icon: <ClipboardList className="w-4 h-4" />, badge: openCount },
-      { id: 'mine', label: 'My Tasks', icon: <CheckCircle2 className="w-4 h-4" />, badge: mineCount },
-      { id: 'completed', label: 'Completed', icon: <Clock className="w-4 h-4" /> },
+      { id: 'dashboard', label: t.navOverview, icon: <Home className="w-4 h-4" /> },
+      { id: 'open', label: t.navOpenRequests, icon: <ClipboardList className="w-4 h-4" />, badge: openCount },
+      { id: 'mine', label: t.navMyTasks, icon: <CheckCircle2 className="w-4 h-4" />, badge: mineCount },
+      { id: 'completed', label: t.navCompleted, icon: <Clock className="w-4 h-4" /> },
     ];
-  }, [currentRole, language, t, volunteerTasks, defaultVolunteerUser.id]);
+  }, [currentRole, t, volunteerTasks, currentUser]);
 
   const notifications: AppNotification[] = useMemo(() => {
     const items: AppNotification[] = [];
     const todayStr = getLocalDateString();
 
-    // 1. SOS Notifications
+    // 1. Persisted backend notifications
+    persistedNotifications.forEach((n) => {
+      items.push({
+        id: `db:${n.id}`,
+        title: n.title,
+        message: n.message,
+        timestamp: new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        severity: n.severity,
+        targetSection: mapNotificationSection(n.type, currentRole),
+      });
+    });
+
+    // 2. Live SOS status banner notifications
     if (currentRole === 'volunteer') {
       activeSOSList.forEach((alert) => {
         items.push({
@@ -294,7 +537,7 @@ export default function App() {
           targetSection: 'dashboard',
         });
       });
-    } else if (activeSOS && ['triggered', 'delivering', 'delivered', 'acknowledged'].includes(activeSOS.status)) {
+    } else if (activeSOS && ACTIVE_SOS_STATUS_SET.has(activeSOS.status)) {
       const isAck = activeSOS.status === 'acknowledged';
       items.push({
         id: `sos-${activeSOS.id}-${activeSOS.status}`,
@@ -310,16 +553,17 @@ export default function App() {
           ? 'आपातकालीन SOS सक्रिय है'
           : 'Active Emergency SOS',
         message: isAck
-          ? `${activeSOS.caregiverAcknowledgment?.caregiverName || 'Family'} · ETA ~${activeSOS.caregiverAcknowledgment?.etaMinutes || 10} min`
-          : `${activeSOS.contactsNotified.filter((c) => c.status === 'delivered').length}/${activeSOS.contactsNotified.length} contacts notified`,
+          ? `${activeSOS.caregiverAcknowledgment?.caregiverName || 'Responder'} · ETA ~${activeSOS.caregiverAcknowledgment?.etaMinutes || 10} min`
+          : `${activeSOS.contactsNotified.filter((c) => c.status === 'delivered').length}/${activeSOS.contactsNotified.length} contacts confirmed`,
         timestamp: new Date(activeSOS.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         severity: 'critical',
         targetSection: 'dashboard',
       });
     }
 
-    // 2. Medicine Due / Refill Alerts (Senior & Caregiver)
-    if (currentRole !== 'volunteer') {
+    // 3. Medicine Due / Refill Alerts (Senior & Linked Caregiver)
+    const activeSeniorName = linkedSeniorProfile?.name || 'Senior';
+    if (currentRole !== 'volunteer' && (currentRole === 'senior' || selectedSeniorId)) {
       const todayLogs = logs.filter((l) => l.localDate === todayStr);
       medicines.forEach((med) => {
         if (!med.isActive) return;
@@ -364,11 +608,10 @@ export default function App() {
         }
       });
 
-      // 3. Wellness Check-in notification
       const latestCheckIn = checkIns[0];
       if (!latestCheckIn || latestCheckIn.localDate !== todayStr) {
         items.push({
-          id: `checkin-pending-${todayStr}`,
+          id: `checkin-pending-${todayStr}-${selectedSeniorId || currentUser?.id || 'self'}`,
           title:
             language === 'te'
               ? 'ఈరోజు క్షేమ సమాచారం'
@@ -382,7 +625,7 @@ export default function App() {
                 : language === 'hi'
                 ? 'अपने परिवार को बताने के लिए आज की तबीयत दर्ज करें।'
                 : 'Tap once to let your family know how you are feeling today.'
-              : `${defaultSeniorUser.name} has not logged today's check-in yet.`,
+              : `${activeSeniorName} has not logged today's check-in yet.`,
           timestamp: 'Today',
           severity: 'info',
           targetSection: currentRole === 'senior' ? 'health' : 'dashboard',
@@ -396,7 +639,7 @@ export default function App() {
               : language === 'hi'
               ? 'स्वास्थ्य अलर्ट: तबीयत ठीक नहीं'
               : 'Wellness Alert: Feeling Unwell',
-          message: `${defaultSeniorUser.name} reported feeling unwell today.`,
+          message: `${activeSeniorName} reported feeling unwell today.`,
           timestamp: new Date(latestCheckIn.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           severity: 'critical',
           targetSection: currentRole === 'senior' ? 'health' : 'dashboard',
@@ -405,14 +648,14 @@ export default function App() {
     }
 
     // 4. Volunteer Task Notifications
-    if (currentRole === 'volunteer') {
+    if (currentRole === 'volunteer' && currentUser) {
       volunteerTasks
         .filter((task) => task.status === 'open')
         .forEach((task) => {
           items.push({
             id: `vol-open-${task.id}`,
             title: `Open Request · ${task.title}`,
-            message: `${task.seniorName} (${task.neighborhood}) · ${task.preferredTime}`,
+            message: `${task.seniorName} (${task.neighborhood}) · ${task.preferredTime || 'Flexible'}`,
             timestamp: task.urgency === 'urgent' ? 'Urgent' : 'Open',
             severity: task.urgency === 'urgent' ? 'warning' : 'info',
             targetSection: 'open',
@@ -420,7 +663,11 @@ export default function App() {
         });
 
       volunteerTasks
-        .filter((task) => task.volunteerId === defaultVolunteerUser.id && (task.status === 'accepted' || task.status === 'in_progress'))
+        .filter(
+          (task) =>
+            task.volunteerId === currentUser.id &&
+            (task.status === 'accepted' || task.status === 'in_progress')
+        )
         .forEach((task) => {
           items.push({
             id: `vol-mine-${task.id}-${task.status}`,
@@ -431,45 +678,11 @@ export default function App() {
             targetSection: 'mine',
           });
         });
-    } else {
-      volunteerTasks
-        .filter((task) => task.seniorId === activeSeniorId && (task.status === 'accepted' || task.status === 'in_progress'))
-        .forEach((task) => {
-          items.push({
-            id: `vol-update-${task.id}-${task.status}`,
-            title:
-              language === 'te'
-                ? `వాలంటీర్ సహాయం: ${task.title}`
-                : language === 'hi'
-                ? `स्वयंसेवक अपडेट: ${task.title}`
-                : `Volunteer Update: ${task.title}`,
-            message: `${task.volunteerName || 'Verified Volunteer'} (${task.status === 'in_progress' ? 'On the way' : 'Accepted'})`,
-            timestamp: task.preferredTime || 'Today',
-            severity: 'success',
-            targetSection: 'volunteer',
-          });
-        });
-    }
-
-    // 5. Latest Family Post for Senior
-    if (currentRole === 'senior' && familyPosts[0]) {
-      items.push({
-        id: `family-post-${familyPosts[0].id}`,
-        title:
-          language === 'te'
-            ? `${familyPosts[0].authorName} నుండి సందేశం`
-            : language === 'hi'
-            ? `${familyPosts[0].authorName} का संदेश`
-            : `Message from ${familyPosts[0].authorName}`,
-        message: familyPosts[0].message.slice(0, 90),
-        timestamp: new Date(familyPosts[0].createdAt).toLocaleDateString(),
-        severity: 'info',
-        targetSection: 'family',
-      });
     }
 
     return items;
   }, [
+    persistedNotifications,
     currentRole,
     activeSOS,
     activeSOSList,
@@ -477,12 +690,47 @@ export default function App() {
     logs,
     checkIns,
     volunteerTasks,
-    familyPosts,
     language,
-    defaultSeniorUser.name,
-    defaultVolunteerUser.id,
-    activeSeniorId,
+    linkedSeniorProfile?.name,
+    selectedSeniorId,
+    currentUser,
   ]);
+
+  const combinedReadIds = useMemo(() => {
+    const next = new Set(readNotificationIds);
+    persistedNotifications.forEach((n) => {
+      if (n.isRead) next.add(`db:${n.id}`);
+    });
+    return next;
+  }, [readNotificationIds, persistedNotifications]);
+
+  const handleMarkNotificationRead = async (id: string) => {
+    setReadNotificationIds((prev) => new Set(prev).add(id));
+    if (id.startsWith('db:')) {
+      const rawId = id.slice(3);
+      setPersistedNotifications((prev) =>
+        prev.map((n) => (n.id === rawId ? { ...n, isRead: true } : n))
+      );
+      try {
+        await storageService.markNotificationRead(rawId);
+      } catch {
+        // Optimistic update stays active
+      }
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    setReadNotificationIds(new Set(notifications.map((n) => n.id)));
+    const hasUnreadPersisted = persistedNotifications.some((n) => !n.isRead);
+    if (hasUnreadPersisted) {
+      setPersistedNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      try {
+        await storageService.markAllNotificationsRead();
+      } catch {
+        // Non-blocking
+      }
+    }
+  };
 
   const activeNavId =
     currentRole === 'senior'
@@ -529,140 +777,207 @@ export default function App() {
           </div>
           <h2 className="text-xl font-bold text-slate-900">CareConnect</h2>
           <p className="text-xs text-slate-500 font-medium mt-1">
-            Loading Senior, Family &amp; Volunteer portals...
+            {t.checkingSession}
           </p>
         </div>
       </div>
     );
   }
 
+  if (initError) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 p-6 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-red-100 text-red-700 flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <h2 className="text-xl font-bold text-slate-900">Unable to reach CareConnect</h2>
+          <p className="text-sm text-slate-600">{initError}</p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={bootstrapSession}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm inline-flex items-center gap-2"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Retry Connection
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInitError(null);
+                setViewMode('landing');
+              }}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-sm"
+            >
+              View Overview
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Step 1: Introduction Landing Page
-  if (viewMode === 'landing') {
+  if (viewMode === 'landing' || (viewMode === 'app' && !currentUser)) {
     return (
       <LandingPage
         language={language}
-        onLanguageChange={setLanguage}
-        seniorName={defaultSeniorUser.name}
-        onGetStarted={(role) => {
+        onLanguageChange={handleLanguageChange}
+        seniorName={currentUser?.role === 'senior' ? currentUser.name : undefined}
+        onGetStarted={(role, mode) => {
           if (role) setPreselectedRole(role);
+          setAuthMode(mode || 'register');
           setViewMode('login');
         }}
-        onSignIn={() => setViewMode('login')}
+        onSignIn={() => {
+          setAuthMode('login');
+          setViewMode('login');
+        }}
       />
     );
   }
 
-  // Step 2: Split-Screen Role Selection & Sign In
+  // Step 2: Split-Screen Role Registration & Sign In
   if (viewMode === 'login') {
     return (
       <LoginPage
         initialRole={preselectedRole}
+        initialMode={authMode}
+        defaultLanguage={language}
+        onLanguageChange={handleLanguageChange}
         onBackToIntro={() => setViewMode('landing')}
         onLoginSuccess={handleUserAuthenticated}
       />
     );
   }
 
-  // Step 3: Dedicated Sidebar Dashboard Workspace
-  const activeGreetingName =
-    currentRole === 'senior'
-      ? defaultSeniorUser.name
-      : currentRole === 'caregiver'
-      ? defaultCaregiverUser.name
-      : defaultVolunteerUser.name;
+  // Step 3: Authenticated Role-Scoped Dashboard Workspace
+  if (!currentUser) return null;
 
   const hasLiveSOS =
     currentRole === 'volunteer'
       ? activeSOSList.length > 0
-      : Boolean(activeSOS && ['triggered', 'delivering', 'delivered', 'acknowledged'].includes(activeSOS.status));
+      : Boolean(activeSOS && ACTIVE_SOS_STATUS_SET.has(activeSOS.status));
 
   return (
     <>
       <DashboardShell
         role={currentRole}
-        user={
-          currentRole === 'senior'
-            ? defaultSeniorUser
-            : currentRole === 'caregiver'
-            ? defaultCaregiverUser
-            : defaultVolunteerUser
-        }
-        greetingName={activeGreetingName}
+        user={currentUser}
+        greetingName={currentUser.name}
         navItems={navItems}
         activeNavId={activeNavId}
         onSelectNav={handleSelectNav}
-        onRoleSwitch={handleRoleToggle}
         language={language}
-        onLanguageChange={setLanguage}
+        onLanguageChange={handleLanguageChange}
         highContrast={highContrast}
-        onToggleHighContrast={() => setHighContrast(!highContrast)}
+        onToggleHighContrast={() => setHighContrast((v) => !v)}
         hasActiveSOS={hasLiveSOS}
         notifications={notifications}
-        readNotificationIds={readNotificationIds}
-        onMarkNotificationRead={(id) => {
-          setReadNotificationIds((prev) => new Set(prev).add(id));
-        }}
-        onMarkAllNotificationsRead={() => {
-          setReadNotificationIds(new Set(notifications.map((n) => n.id)));
-        }}
+        readNotificationIds={combinedReadIds}
+        onMarkNotificationRead={handleMarkNotificationRead}
+        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         onOpenAuth={() => setShowAuthModal(true)}
-        onSignOut={() => {
-          stopSpeaking();
-          storageService.logout();
-          setViewMode('landing');
-        }}
+        onSignOut={handleSignOut}
       >
-        {currentRole === 'senior' && (
-          <SeniorModule
-            senior={defaultSeniorUser}
-            medicines={medicines}
-            logs={logs}
-            activeSOS={activeSOS}
-            onAlertChange={setActiveSOS}
-            checkIns={checkIns}
-            familyPosts={familyPosts}
-            volunteerTasks={volunteerTasks.filter((task) => task.seniorId === activeSeniorId)}
-            onRefreshData={() => loadData(activeSeniorId)}
-            onOpenAI={() => setShowAIModal(true)}
-            language={language}
-            highContrast={highContrast}
-            onSelectSection={(sec) => handleSelectNav(sec)}
-          />
+        {dataError && (
+          <div
+            role="alert"
+            className="mb-5 rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-900 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{dataError}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={refreshActiveData}
+                disabled={dataLoading}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${dataLoading ? 'animate-spin' : ''}`} />
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => setDataError(null)}
+                className="p-1.5 rounded-lg hover:bg-red-100 text-red-700"
+                aria-label="Dismiss error"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         )}
 
-        {currentRole === 'caregiver' && (
-          <CaregiverModule
-            caregiverUser={defaultCaregiverUser}
-            senior={defaultSeniorUser}
-            medicines={medicines}
-            logs={logs}
-            activeSOS={activeSOS}
-            checkIns={checkIns}
-            volunteerTasks={volunteerTasks.filter((task) => task.seniorId === activeSeniorId)}
-            onRefreshData={() => loadData(activeSeniorId)}
-            language={language}
-          />
-        )}
+        {!initialDataLoaded ? (
+          <div className="py-12 text-center" role="status" aria-live="polite">
+            <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <p className="text-sm font-medium text-slate-600">{t.loadingWorkspace}</p>
+          </div>
+        ) : (
+          <>
+            {currentRole === 'senior' && (
+              <SeniorModule
+                senior={currentUser}
+                medicines={medicines}
+                logs={logs}
+                activeSOS={activeSOS}
+                onAlertChange={setActiveSOS}
+                checkIns={checkIns}
+                familyPosts={familyPosts}
+                volunteerTasks={volunteerTasks}
+                emergencyContacts={emergencyContacts}
+                careLinks={careLinks}
+                onRefreshData={refreshActiveData}
+                onProfileUpdated={(updated) => setCurrentUser(updated)}
+                onOpenAI={() => setShowAIModal(true)}
+                language={language}
+                highContrast={highContrast}
+                onSelectSection={(sec) => handleSelectNav(sec)}
+              />
+            )}
 
-        {currentRole === 'volunteer' && (
-          <VolunteerModule
-            volunteerUser={defaultVolunteerUser}
-            tasks={volunteerTasks}
-            activeSOSList={activeSOSList}
-            onRefreshData={() => loadData(activeSeniorId)}
-            onUserUpdated={(updated) => {
-              setVolunteerProfile(updated);
-              if (currentUser?.id === updated.id) setCurrentUser(updated);
-            }}
-            language={language}
-            activeSection={volunteerSection}
-            onSelectSection={(sec) => handleSelectNav(sec)}
-          />
+            {currentRole === 'caregiver' && (
+              <CaregiverModule
+                caregiverUser={currentUser}
+                careLinks={careLinks}
+                senior={linkedSeniorProfile}
+                selectedSeniorId={selectedSeniorId}
+                onSelectSenior={handleSelectSenior}
+                medicines={medicines}
+                logs={logs}
+                activeSOS={activeSOS}
+                checkIns={checkIns}
+                volunteerTasks={volunteerTasks}
+                emergencyContacts={emergencyContacts}
+                familyPosts={familyPosts}
+                onRefreshData={refreshActiveData}
+                language={language}
+              />
+            )}
+
+            {currentRole === 'volunteer' && (
+              <VolunteerModule
+                volunteerUser={currentUser}
+                tasks={volunteerTasks}
+                activeSOSList={activeSOSList}
+                onRefreshData={refreshActiveData}
+                onUserUpdated={(updated) => setCurrentUser(updated)}
+                language={language}
+                activeSection={volunteerSection}
+                onSelectSection={(sec) => handleSelectNav(sec)}
+              />
+            )}
+          </>
         )}
       </DashboardShell>
 
       {currentRole === 'senior' && (
         <button
+          type="button"
           onClick={() => setShowAIModal(true)}
           className="fixed bottom-5 right-5 z-40 min-h-[48px] px-4 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-lg active:scale-95 transition-transform flex items-center gap-2 border border-white/30"
           title="Open CareMitra Voice Assistant"
@@ -672,11 +987,12 @@ export default function App() {
         </button>
       )}
 
-      {showAIModal && (
+      {showAIModal && currentRole === 'senior' && (
         <AIAssistantModal
-          seniorId={activeSeniorId}
+          key={currentUser.id}
+          seniorId={currentUser.id}
           language={language}
-          onLanguageChange={setLanguage}
+          onLanguageChange={handleLanguageChange}
           onClose={() => setShowAIModal(false)}
           highContrast={highContrast}
         />
@@ -687,6 +1003,7 @@ export default function App() {
           onClose={() => setShowAuthModal(false)}
           onLoginSuccess={handleUserAuthenticated}
           language={language}
+          currentUser={currentUser}
         />
       )}
     </>

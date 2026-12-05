@@ -1,0 +1,76 @@
+{
+  "family": "careconnect-backend-prod",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::<AWS_ACCOUNT_ID>:role/careconnect-prod-ecs-execution-role",
+  "taskRoleArn": "arn:aws:iam::<AWS_ACCOUNT_ID>:role/careconnect-prod-ecs-task-role",
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
+  "containerDefinitions": [
+    {
+      "name": "careconnect-api",
+      "image": "<AWS_ACCOUNT_ID>.dkr.ecr.ap-southeast-1.amazonaws.com/careconnect-backend:latest",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 3000,
+          "hostPort": 3000,
+          "protocol": "tcp"
+        }
+      ],
+      "environment": [
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PORT", "value": "3000" },
+        { "name": "COOKIE_SECURE", "value": "true" },
+        { "name": "SESSION_TTL_HOURS", "value": "168" },
+        { "name": "CORS_ORIGIN", "value": "https://app.careconnect.example" },
+        { "name": "AWS_REGION", "value": "ap-southeast-1" },
+        { "name": "SMS_PROVIDER", "value": "sns" },
+        { "name": "AWS_SNS_ENABLED", "value": "false" },
+        { "name": "AWS_SNS_SMS_TYPE", "value": "Transactional" },
+        { "name": "RATE_LIMIT_STORE", "value": "postgres" },
+        { "name": "PGSSL", "value": "true" },
+        { "name": "PGSSL_CA_PATH", "value": "/etc/ssl/certs/rds-global-bundle.pem" },
+        { "name": "AUTO_MIGRATE", "value": "false" },
+        { "name": "GEMINI_MODEL", "value": "gemini-4-hydrogen" },
+        { "name": "AI_TTS_MODEL", "value": "gemini-3.8-flash-lite-tts" }
+      ],
+      "secrets": [
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "arn:aws:secretsmanager:ap-southeast-1:<AWS_ACCOUNT_ID>:secret:careconnect/prod/database-url"
+        },
+        {
+          "name": "SESSION_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:ap-southeast-1:<AWS_ACCOUNT_ID>:secret:careconnect/prod/session-secret"
+        },
+        {
+          "name": "GEMINI_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:ap-southeast-1:<AWS_ACCOUNT_ID>:secret:careconnect/prod/gemini-api-key"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/careconnect-prod",
+          "awslogs-region": "ap-southeast-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "node -e \"fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 20
+      }
+    }
+  ]
+}

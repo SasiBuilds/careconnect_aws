@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: careconnect-postgres-dev
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      # Development-only defaults for local testing. Never reuse these in production.
+      POSTGRES_USER: ${POSTGRES_USER:-careconnect}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-careconnect_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-careconnect}
+    volumes:
+      - careconnect_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-careconnect} -d ${POSTGRES_DB:-careconnect}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Optional local verification of the production Docker image (`docker compose --profile fullstack up --build`)
+  app:
+    profiles: ["fullstack"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: careconnect-app-local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-careconnect}:${POSTGRES_PASSWORD:-careconnect_dev_only}@postgres:5432/${POSTGRES_DB:-careconnect}
+      PGSSL: "false"
+      SESSION_SECRET: ${SESSION_SECRET:-local-docker-compose-dev-secret-replace-before-prod-32chars}
+      COOKIE_SECURE: "false"
+      SMS_PROVIDER: none
+      AWS_SNS_ENABLED: "false"
+      RATE_LIMIT_STORE: postgres
+      AUTO_MIGRATE: "true"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+
+volumes:
+  careconnect_pgdata:

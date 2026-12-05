@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Printer, X, FileText, CheckCircle2, Activity } from 'lucide-react';
 import { DoctorSummaryReport, SupportedLanguage } from '../../types';
 import { getLocalDateString, formatScheduleTime } from '../../utils/dateUtils';
+import { getTranslation } from '../../utils/translations';
 
 interface DoctorSummaryModalProps {
   summary: DoctorSummaryReport;
@@ -12,18 +13,34 @@ interface DoctorSummaryModalProps {
 export const DoctorSummaryModal: React.FC<DoctorSummaryModalProps> = ({
   summary,
   onClose,
+  language,
 }) => {
+  const t = getTranslation(language);
+
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [onClose]);
+
   const handlePrint = () => {
     window.print();
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="doctor-summary-title"
+    >
       <div className="bg-white text-slate-900 rounded-3xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden print:max-h-none print:shadow-none print:m-0 print:p-0 print:border-none">
         <div className="p-4 bg-slate-900 text-white flex items-center justify-between print:hidden">
           <div className="flex items-center gap-2">
             <FileText className="w-5 h-5 text-emerald-400" />
-            <h3 className="font-bold text-sm sm:text-base">Physician Medical Visit Brief</h3>
+            <h3 id="doctor-summary-title" className="font-bold text-sm sm:text-base">{t.doctorSummary}</h3>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -31,7 +48,7 @@ export const DoctorSummaryModal: React.FC<DoctorSummaryModalProps> = ({
               className="min-h-[40px] flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap"
             >
               <Printer className="w-4 h-4" />
-              <span>Print / Save as PDF</span>
+              <span>{t.printReport}</span>
             </button>
             <button
               onClick={onClose}
@@ -64,18 +81,20 @@ export const DoctorSummaryModal: React.FC<DoctorSummaryModalProps> = ({
               <p className="text-xs text-slate-500 font-semibold">Patient</p>
               <p className="text-lg font-bold text-slate-900">{summary.senior.name}</p>
               <p className="text-xs text-slate-600 mt-1 tabular-nums">
-                Phone: {summary.senior.phone} · Blood Group: {summary.senior.bloodGroup || 'B+'}
+                Phone: {summary.senior.phone || 'Not provided'} · Blood Group: {summary.senior.bloodGroup || 'Not recorded'}
               </p>
             </div>
 
             <div>
               <p className="text-xs text-slate-500 font-semibold">Primary Physician</p>
-              <p className="text-sm font-bold text-slate-900">{summary.senior.doctorInfo?.name || 'Dr. K. Srinivas, MD'}</p>
+              <p className="text-sm font-bold text-slate-900">
+                {summary.senior.doctorInfo?.name || 'Not recorded yet'}
+              </p>
               <p className="text-xs text-slate-600">
-                {summary.senior.doctorInfo?.hospital || 'Apollo Elder Care Hospital'}
+                {summary.senior.doctorInfo?.hospital || 'Hospital not specified'}
               </p>
               <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
-                Next Follow-up: {summary.senior.doctorInfo?.nextAppointment || 'Nov 14, 2026'}
+                Next Follow-up: {summary.senior.doctorInfo?.nextAppointment || 'Not scheduled'}
               </p>
             </div>
           </div>
@@ -84,14 +103,18 @@ export const DoctorSummaryModal: React.FC<DoctorSummaryModalProps> = ({
             <div className="p-4 rounded-2xl border border-slate-200">
               <p className="text-xs font-semibold text-slate-500 mb-2">Diagnosed Chronic Conditions</p>
               <p className="text-sm font-medium text-slate-800">
-                {(summary.senior.chronicConditions || ['Hypertension', 'Type-2 Diabetes', 'Osteoarthritis']).join(' · ')}
+                {summary.senior.chronicConditions && summary.senior.chronicConditions.length > 0
+                  ? summary.senior.chronicConditions.join(' · ')
+                  : 'None recorded'}
               </p>
             </div>
 
             <div className="p-4 rounded-2xl border border-slate-200">
               <p className="text-xs font-semibold text-slate-500 mb-2">Known Drug &amp; Food Allergies</p>
               <p className="text-sm font-semibold text-red-700">
-                {(summary.senior.allergies || ['Penicillin', 'Sulfa drugs']).join(' · ')}
+                {summary.senior.allergies && summary.senior.allergies.length > 0
+                  ? summary.senior.allergies.join(' · ')
+                  : 'None recorded'}
               </p>
             </div>
           </div>
@@ -128,15 +151,23 @@ export const DoctorSummaryModal: React.FC<DoctorSummaryModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 tabular-nums">
-                  {summary.activeMedicines.map((med, i) => (
-                    <tr key={i} className="hover:bg-slate-50">
-                      <td className="p-3 font-bold text-slate-900">{med.name}</td>
-                      <td className="p-3 font-medium">{med.dosage}</td>
-                      <td className="p-3 font-semibold text-emerald-700">{med.scheduleTimes.map(formatScheduleTime).join(', ')}</td>
-                      <td className="p-3 capitalize">{med.mealTiming} food</td>
-                      <td className="p-3 text-slate-600">{med.purpose || 'Therapeutic'}</td>
+                  {summary.activeMedicines.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-4 text-center text-slate-500">
+                        No active prescriptions recorded.
+                      </td>
                     </tr>
-                  ))}
+                  ) : (
+                    summary.activeMedicines.map((med, i) => (
+                      <tr key={i} className="hover:bg-slate-50">
+                        <td className="p-3 font-bold text-slate-900">{med.name}</td>
+                        <td className="p-3 font-medium">{med.dosage}</td>
+                        <td className="p-3 font-semibold text-emerald-700">{med.scheduleTimes.map(formatScheduleTime).join(', ')}</td>
+                        <td className="p-3 capitalize">{med.mealTiming} food</td>
+                        <td className="p-3 text-slate-600">{med.purpose || 'Therapeutic'}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -146,18 +177,22 @@ export const DoctorSummaryModal: React.FC<DoctorSummaryModalProps> = ({
             <h4 className="text-sm font-bold text-slate-900 mb-3">
               Recent Wellness Check-Ins
             </h4>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {summary.recentCheckIns.slice(0, 8).map((c, i) => (
-                <div key={i} className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs">
-                  <p className="font-semibold text-slate-700 tabular-nums">{c.localDate}</p>
-                  <p className="mt-1 font-medium text-slate-800">
-                    {c.status === 'great' && 'Feeling Great'}
-                    {c.status === 'okay' && 'A Bit Tired'}
-                    {c.status === 'unwell' && 'Unwell (Alerted)'}
-                  </p>
-                </div>
-              ))}
-            </div>
+            {summary.recentCheckIns.length === 0 ? (
+              <p className="text-xs text-slate-500">No wellness check-ins logged yet.</p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {summary.recentCheckIns.slice(0, 8).map((c, i) => (
+                  <div key={i} className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs">
+                    <p className="font-semibold text-slate-700 tabular-nums">{c.localDate}</p>
+                    <p className="mt-1 font-medium text-slate-800">
+                      {c.status === 'great' && 'Feeling Great'}
+                      {c.status === 'okay' && 'A Bit Tired'}
+                      {c.status === 'unwell' && 'Unwell (Alerted)'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-between text-xs tabular-nums">

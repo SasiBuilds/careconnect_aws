@@ -40,7 +40,6 @@ interface DashboardShellProps {
   navItems: SidebarNavItem[];
   activeNavId: string;
   onSelectNav: (id: string) => void;
-  onRoleSwitch: (role: UserRole) => void;
   language: SupportedLanguage;
   onLanguageChange: (lang: SupportedLanguage) => void;
   highContrast: boolean;
@@ -62,7 +61,6 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   navItems,
   activeNavId,
   onSelectNav,
-  onRoleSwitch,
   language,
   onLanguageChange,
   highContrast,
@@ -105,14 +103,23 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     };
   }, [notifOpen]);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [mobileMenuOpen]);
+
   const unreadCount = notifications.filter((n) => !readNotificationIds.has(n.id)).length;
 
   const roleAccent =
     role === 'senior'
       ? {
           iconBg: 'bg-emerald-600',
-          subtitle: 'Senior Care',
-          headerLabel: 'Senior Dashboard',
+          subtitle: t.seniorDashSubtitle,
+          headerLabel: t.seniorDashHeader,
           navActive: highContrast
             ? 'bg-yellow-400 text-black border-yellow-400'
             : 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -121,8 +128,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       : role === 'caregiver'
       ? {
           iconBg: 'bg-blue-600',
-          subtitle: 'Family Care',
-          headerLabel: 'Family Caregiver Dashboard',
+          subtitle: t.caregiverDashSubtitle,
+          headerLabel: t.caregiverDashHeader,
           navActive: highContrast
             ? 'bg-yellow-400 text-black border-yellow-400'
             : 'bg-blue-50 text-blue-700 border-blue-200',
@@ -130,8 +137,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         }
       : {
           iconBg: 'bg-teal-600',
-          subtitle: 'Volunteer Care',
-          headerLabel: 'Volunteer Dashboard',
+          subtitle: t.volunteerDashSubtitle,
+          headerLabel: t.volunteerDashHeader,
           navActive: highContrast
             ? 'bg-yellow-400 text-black border-yellow-400'
             : 'bg-teal-50 text-teal-700 border-teal-200',
@@ -146,7 +153,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         ? `नमस्ते, ${greetingName}`
         : `Good morning, ${greetingName}`
       : role === 'caregiver'
-      ? `Welcome, ${greetingName}`
+      ? language === 'te'
+        ? `స్వాగతం, ${greetingName}`
+        : language === 'hi'
+        ? `स्वागत है, ${greetingName}`
+        : `Welcome, ${greetingName}`
+      : language === 'te'
+      ? `డ్యూటీలో ఉన్నారు, ${greetingName}`
+      : language === 'hi'
+      ? `ड्यूटी पर सक्रिय, ${greetingName}`
       : `On Duty, ${greetingName}`;
 
   const initialChar = (user?.name || greetingName || 'C').charAt(0).toUpperCase();
@@ -232,35 +247,27 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       </div>
 
       <div className="space-y-3 pt-4 border-t border-slate-200">
-        <div>
-          <p className={`px-2 text-[11px] font-bold uppercase tracking-wider mb-1.5 ${highContrast ? 'text-yellow-200' : 'text-slate-400'}`}>
-            Switch Module
+        <div className={`p-3 rounded-xl border ${highContrast ? 'border-yellow-400 bg-slate-900' : 'border-slate-200 bg-slate-50'}`}>
+          <p className={`text-[11px] font-bold uppercase tracking-wider ${highContrast ? 'text-yellow-200' : 'text-slate-400'}`}>
+            {t.signedInRole}
           </p>
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100">
-            {(
-              [
-                { id: 'senior', label: 'Senior' },
-                { id: 'caregiver', label: 'Family' },
-                { id: 'volunteer', label: 'Volunteer' },
-              ] as { id: UserRole; label: string }[]
-            ).map((mod) => (
-              <button
-                key={mod.id}
-                type="button"
-                onClick={() => {
-                  onRoleSwitch(mod.id);
-                  setMobileMenuOpen(false);
-                }}
-                className={`min-h-[34px] px-1.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                  role === mod.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {mod.label}
-              </button>
-            ))}
-          </div>
+          <p className={`text-xs font-bold mt-0.5 truncate ${highContrast ? 'text-yellow-300' : 'text-slate-900'}`}>
+            {user?.name || greetingName} · {role === 'caregiver' ? t.roleFamilyTitle : role === 'volunteer' ? t.roleVolunteerTitle : t.roleSeniorTitle}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenAuth();
+              setMobileMenuOpen(false);
+            }}
+            className={`mt-2 w-full min-h-[34px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              highContrast
+                ? 'border-yellow-400 text-yellow-300 hover:bg-slate-800'
+                : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+            }`}
+          >
+            {t.switchAccount}
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -281,10 +288,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
             type="button"
             onClick={onSignOut}
             className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-            title="Sign Out"
+            title={t.signOut}
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Exit</span>
+            <span>{t.signOut}</span>
           </button>
         </div>
       </div>
@@ -302,7 +309,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
       </aside>
 
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation"
+        >
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
@@ -406,14 +418,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50">
                     <div>
                       <p className="text-sm font-bold text-slate-900">
-                        {language === 'te'
-                          ? 'నోటిఫికేషన్లు'
-                          : language === 'hi'
-                          ? 'सूचनाएं'
-                          : 'Notifications'}
+                        {t.notificationsTitle}
                       </p>
                       <p className="text-[11px] text-slate-500 tabular-nums">
-                        {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
+                        {unreadCount > 0 ? `${unreadCount} ${t.unreadLabel}` : t.allCaughtUp}
                       </p>
                     </div>
 

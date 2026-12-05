@@ -25,6 +25,8 @@ export const SeniorVolunteerHelp: React.FC<SeniorVolunteerHelpProps> = ({
   const t = getTranslation(language);
   const [submittingCategory, setSubmittingCategory] = useState<VolunteerTaskCategory | null>(null);
   const [customNote, setCustomNote] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const presets: {
     category: VolunteerTaskCategory;
@@ -65,11 +67,11 @@ export const SeniorVolunteerHelp: React.FC<SeniorVolunteerHelpProps> = ({
 
   const handleRequestPreset = async (preset: (typeof presets)[number]) => {
     setSubmittingCategory(preset.category);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       await storageService.createVolunteerTask({
         seniorId,
-        requestedById: seniorId,
-        requestedByRole: 'senior',
         category: preset.category,
         title: preset.title,
         description: customNote.trim() || preset.description,
@@ -77,15 +79,17 @@ export const SeniorVolunteerHelp: React.FC<SeniorVolunteerHelpProps> = ({
         preferredTime: 'Today',
       });
       setCustomNote('');
-      const msg = language === 'te'
-        ? `${seniorName} గారు, మీ వాలంటీర్ సహాయం అభ్యర్థన పంపబడింది. దగ్గరలో ఉన్న వాలంటీర్ త్వరలో అంగీకరిస్తారు.`
-        : language === 'hi'
-        ? 'आपका स्वयंसेवक सहायता अनुरोध भेज दिया गया है।'
-        : 'Your volunteer help request has been posted to nearby verified volunteers.';
+      setSuccessMsg(`"${preset.title}" sent to nearby verified volunteers.`);
+      const msg =
+        language === 'te'
+          ? `${seniorName} గారు, మీ వాలంటీర్ సహాయం అభ్యర్థన పంపబడింది. దగ్గరలో ఉన్న వాలంటీర్ త్వరలో అంగీకరిస్తారు.`
+          : language === 'hi'
+          ? 'आपका स्वयंसेवक सहायता अनुरोध भेज दिया गया है।'
+          : 'Your volunteer help request has been posted to nearby verified volunteers.';
       speakText(msg, language);
       onTaskUpdated();
-    } catch (e) {
-      console.error('Failed to create volunteer task:', e);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not create volunteer request. Please try again.');
     } finally {
       setSubmittingCategory(null);
     }
@@ -112,6 +116,18 @@ export const SeniorVolunteerHelp: React.FC<SeniorVolunteerHelpProps> = ({
           </p>
         </div>
       </div>
+
+      {errorMsg && (
+        <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+          {errorMsg}
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+          {successMsg}
+        </div>
+      )}
 
       {/* Optional simple note */}
       <div className="mb-4">

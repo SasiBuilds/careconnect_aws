@@ -13,9 +13,10 @@ import {
   PhoneCall,
 } from 'lucide-react';
 import { SupportedLanguage, UserRole } from '../types';
+import { getTranslation } from '../utils/translations';
 
 interface LandingPageProps {
-  onGetStarted: (preselectedRole?: UserRole) => void;
+  onGetStarted: (preselectedRole?: UserRole, mode?: 'login' | 'register') => void;
   onSignIn: () => void;
   language: SupportedLanguage;
   onLanguageChange: (lang: SupportedLanguage) => void;
@@ -27,8 +28,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onSignIn,
   language,
   onLanguageChange,
-  seniorName = 'Rama Rao Garu',
+  seniorName,
 }) => {
+  const t = getTranslation(language);
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) {
@@ -49,37 +51,37 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div>
               <p className="text-lg font-bold text-slate-900 leading-tight">CareConnect</p>
               <p className="text-[11px] font-medium text-slate-500 leading-tight">
-                Care. Connect. Protect.
+                {t.landingTagline}
               </p>
             </div>
           </div>
 
           {/* Right Navigation & Sign In */}
-          <div className="flex items-center gap-3 sm:gap-6">
+          <div className="flex items-center gap-2.5 sm:gap-5">
             <nav aria-label="Landing navigation" className="hidden sm:flex items-center gap-6 text-sm font-medium text-slate-600">
               <button
                 type="button"
                 onClick={() => scrollToSection('features')}
                 className="hover:text-slate-900 transition-colors"
               >
-                Features
+                {t.landingFeatures}
               </button>
               <button
                 type="button"
                 onClick={() => scrollToSection('about')}
                 className="hover:text-slate-900 transition-colors"
               >
-                About
+                {t.landingAbout}
               </button>
             </nav>
 
-            <div className="hidden md:flex rounded-lg p-0.5 bg-slate-100 border border-slate-200">
+            <div className="flex rounded-lg p-0.5 bg-slate-100 border border-slate-200">
               {(['te', 'hi', 'en'] as SupportedLanguage[]).map((langCode) => (
                 <button
                   key={langCode}
                   type="button"
                   onClick={() => onLanguageChange(langCode)}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-2 sm:px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     language === langCode
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -93,9 +95,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={onSignIn}
-              className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0f172a] hover:bg-slate-800 text-white text-sm font-semibold transition-colors whitespace-nowrap"
+              className="min-h-[42px] px-4 sm:px-5 py-2 rounded-xl bg-[#0f172a] hover:bg-slate-800 text-white text-sm font-semibold transition-colors whitespace-nowrap"
             >
-              Sign In
+              {t.signIn}
             </button>
           </div>
         </div>
@@ -108,18 +110,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="lg:col-span-6 space-y-6">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-blue-100 text-blue-600 text-xs font-semibold shadow-xs">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>AI-powered senior care</span>
+              <span>{t.landingBadge}</span>
             </div>
 
             <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-slate-950 leading-[1.08]">
-              Care that feels
-              <span className="block text-blue-600 mt-1">closer.</span>
+              {t.landingHeroLead}
+              <span className="block text-blue-600 mt-1">{t.landingHeroAccent}</span>
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-lg">
-              A simple and intelligent platform helping senior citizens stay safe,
-              healthy and connected with the people who care about them — across
-              Seniors, Family Caregivers, and Verified Volunteers.
+              {t.landingHeroDesc}
             </p>
 
             <div className="flex flex-wrap items-center gap-3.5 pt-2">
@@ -128,7 +128,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => onGetStarted()}
                 className="min-h-[48px] px-7 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm sm:text-base transition-colors inline-flex items-center gap-2 shadow-sm whitespace-nowrap"
               >
-                <span>Get Started</span>
+                <span>{t.landingGetStarted}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -137,7 +137,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => scrollToSection('features')}
                 className="min-h-[48px] px-6 py-3 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-semibold text-sm sm:text-base transition-colors whitespace-nowrap"
               >
-                Explore CareConnect
+                {t.landingExplore}
               </button>
             </div>
           </div>
@@ -149,9 +149,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="rounded-2xl bg-gradient-to-br from-blue-600 via-blue-600 to-indigo-700 text-white p-5 sm:p-6 space-y-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-medium text-blue-100">Good Morning</p>
+                    <p className="text-xs font-medium text-blue-100">Senior Care Home</p>
                     <p className="text-xl sm:text-2xl font-bold mt-0.5">
-                      {seniorName} <span aria-hidden="true">👋</span>
+                      {seniorName || 'Protected & Connected'} <span aria-hidden="true">👋</span>
                     </p>
                   </div>
                   <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
@@ -219,13 +219,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-12">
           <div className="max-w-2xl">
             <p className="text-xs font-bold uppercase tracking-widest text-blue-600">
-              Three Dedicated Modules
+              {t.landingModulesEyebrow}
             </p>
             <h2 className="text-3xl font-bold text-slate-950 mt-2">
-              Built specifically for Seniors, Families, and Volunteers
+              {t.landingModulesTitle}
             </h2>
             <p className="text-sm sm:text-base text-slate-600 mt-2">
-              Every person in the circle of care gets a tailored workspace with real-time coordination.
+              {t.landingModulesDesc}
             </p>
           </div>
 
@@ -236,7 +236,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center">
                   <HeartPulse className="w-6 h-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Senior Portal</h3>
+                <h3 className="text-xl font-bold text-slate-900">{t.seniorDashHeader}</h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   High-legibility safety dashboard with 3-second-hold Emergency SOS, daily medicine reminders, 1-tap wellness check-ins, and Telugu, Hindi &amp; English voice assistance.
                 </p>
@@ -260,7 +260,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => onGetStarted('senior')}
                 className="min-h-[44px] w-full rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 text-emerald-700 font-semibold text-sm transition-colors flex items-center justify-center gap-2"
               >
-                <span>Open as Senior</span>
+                <span>{t.landingOpenSenior}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -271,7 +271,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center">
                   <Users className="w-6 h-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Family Caregiver Portal</h3>
+                <h3 className="text-xl font-bold text-slate-900">{t.caregiverDashHeader}</h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   Monitor medication adherence, acknowledge active SOS alerts with live arrival ETA, manage prescriptions, and generate printable clinical reports for doctor visits.
                 </p>
@@ -295,7 +295,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => onGetStarted('caregiver')}
                 className="min-h-[44px] w-full rounded-xl bg-white hover:bg-blue-50 border border-slate-200 text-blue-700 font-semibold text-sm transition-colors flex items-center justify-center gap-2"
               >
-                <span>Open as Family</span>
+                <span>{t.landingOpenFamily}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -306,7 +306,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-12 h-12 rounded-2xl bg-teal-600 text-white flex items-center justify-center">
                   <HandHelping className="w-6 h-6" />
                 </div>
-                <h3 className="text-xl font-bold text-slate-900">Volunteer Portal</h3>
+                <h3 className="text-xl font-bold text-slate-900">{t.volunteerDashHeader}</h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   Verified neighborhood volunteers can toggle availability, accept pharmacy or clinic escort requests, and act as rapid local backup responders during SOS emergencies.
                 </p>
@@ -330,7 +330,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => onGetStarted('volunteer')}
                 className="min-h-[44px] w-full rounded-xl bg-white hover:bg-teal-50 border border-slate-200 text-teal-700 font-semibold text-sm transition-colors flex items-center justify-center gap-2"
               >
-                <span>Open as Volunteer</span>
+                <span>{t.landingOpenVolunteer}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -343,22 +343,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
           <div className="max-w-2xl space-y-3">
             <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">
-              About CareConnect
+              {t.landingAboutEyebrow}
             </p>
             <h2 className="text-2xl sm:text-3xl font-bold text-slate-950">
-              Designed for dignity, local languages, and peace of mind
+              {t.landingAboutTitle}
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Whether a parent lives independently in Hyderabad while children work in another city, CareConnect keeps everyone coordinated with honest emergency tracking, regional Telugu and Hindi voice support, and trusted neighborhood volunteers.
+              {t.landingAboutDesc}
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => onGetStarted()}
+            onClick={onSignIn}
             className="min-h-[48px] px-7 py-3 rounded-xl bg-[#0f172a] hover:bg-slate-800 text-white font-semibold text-sm transition-colors inline-flex items-center gap-2 shrink-0 whitespace-nowrap"
           >
-            <span>Sign In to Continue</span>
+            <span>{t.landingSignInContinue}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>

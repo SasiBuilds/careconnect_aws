@@ -1,8 +1,15 @@
 node_modules/
 build/
 dist/
+dist-server/
 coverage/
+data/
 .DS_Store
 *.log
 .env*
 !.env.example
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!terraform.tfvars.example

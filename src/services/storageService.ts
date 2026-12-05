@@ -1,40 +1,83 @@
-import { 
-  UserProfile, 
-  CareLink, 
-  InviteCode, 
-  Medicine, 
-  MedicationLog, 
-  SOSAlert, 
-  CheckIn, 
+import {
+  UserProfile,
+  UserRole,
+  SupportedLanguage,
+  CareLink,
+  InviteCode,
+  Medicine,
+  MedicationLog,
+  SOSAlert,
+  SOSTriggerResult,
+  EmergencyContact,
+  CheckIn,
   FamilyPost,
   VolunteerTask,
   VolunteerTaskCategory,
   VolunteerTaskStatus,
   VolunteerTaskUrgency,
-  DoctorSummaryReport
+  DoctorSummaryReport,
+  PersistedNotification,
 } from '../types';
 import { getLocalDateString } from '../utils/dateUtils';
 
-class StorageService {
-  // Keep bearer token strictly in JS memory rather than localStorage
-  private token: string | null = null;
-  private currentUser: UserProfile | null = null;
-  private listeners: Set<() => void> = new Set();
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  details?: unknown;
 
-  constructor() {
-    this.loadCachedUser();
+  constructor(message: string, status: number, code?: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
   }
+}
 
-  private loadCachedUser() {
-    try {
-      const cachedUser = localStorage.getItem('careconnect_user');
-      if (cachedUser) {
-        this.currentUser = JSON.parse(cachedUser);
+const CSRF_COOKIE_NAME = 'careconnect_csrf';
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function getApiBaseUrl(): string {
+  try {
+    const raw = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_API_BASE_URL;
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // Non-Vite test runners keep same-origin / relative URLs
+  }
+  return '';
+}
+
+function buildApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = getApiBaseUrl();
+  return base ? `${base}${path}` : path;
+}
+
+function readCookieFromDocument(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  const pairs = document.cookie.split(';');
+  for (const part of pairs) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
       }
-    } catch (e) {
-      console.warn('LocalStorage not available', e);
     }
   }
+  return null;
+}
+
+export class StorageService {
+  private csrfToken: string | null = null;
+  private currentUser: UserProfile | null = null;
+  private listeners: Set<() => void> = new Set();
 
   public subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -42,434 +85,548 @@ class StorageService {
   }
 
   private notify() {
-    this.listeners.forEach(fn => fn());
+    this.listeners.forEach((fn) => fn());
   }
 
-  private getHeaders(): HeadersInit {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
-    return headers;
+  public isAuthenticated(): boolean {
+    return this.currentUser !== null;
   }
 
-  // Auth & Profile
-  async sendOTP(phone: string, role?: string, name?: string): Promise<{ success: boolean; message: string; debugCode?: string }> {
-    const res = await fetch('/api/auth/send-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, role, name })
-    });
-    return res.json();
-  }
-
-  async verifyOTP(phone: string, code: string): Promise<{ success: boolean; token?: string; user?: UserProfile; error?: string }> {
-    const res = await fetch('/api/auth/verify-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, code })
-    });
-    const data = await res.json();
-    if (data.success && data.user) {
-      this.token = data.token;
-      this.currentUser = data.user;
-      localStorage.setItem('careconnect_user', JSON.stringify(data.user));
-      this.notify();
-    }
-    return data;
-  }
-
-  async getCurrentUser(fallbackId?: string): Promise<UserProfile | null> {
-    try {
-      const url = fallbackId ? `/api/auth/me?userId=${encodeURIComponent(fallbackId)}` : '/api/auth/me';
-      const res = await fetch(url, { headers: this.getHeaders() });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          this.currentUser = data.user;
-          localStorage.setItem('careconnect_user', JSON.stringify(data.user));
-          return data.user;
-        }
-      }
-    } catch (e) {
-      console.warn('Network error loading user, falling back to cache:', e);
-    }
+  public getCachedCurrentUser(): UserProfile | null {
     return this.currentUser;
   }
 
-  setCurrentUser(user: UserProfile) {
-    this.currentUser = user;
-    localStorage.setItem('careconnect_user', JSON.stringify(user));
-    this.notify();
-  }
-
-  async updateUserProfile(updates: Partial<UserProfile>): Promise<UserProfile> {
-    const res = await fetch('/api/users/profile', {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ ...this.currentUser, ...updates })
-    });
-    const data = await res.json();
-    if (data.user) {
-      this.currentUser = data.user;
-      localStorage.setItem('careconnect_user', JSON.stringify(data.user));
-      this.notify();
-      return data.user;
+  public async ensureCsrfToken(forceRefresh = false): Promise<string> {
+    if (!forceRefresh) {
+      if (this.csrfToken) return this.csrfToken;
+      const fromCookie = readCookieFromDocument(CSRF_COOKIE_NAME);
+      if (fromCookie && fromCookie.length >= 24) {
+        this.csrfToken = fromCookie;
+        return fromCookie;
+      }
     }
-    throw new Error('Failed to update profile');
-  }
 
-  logout() {
-    this.token = null;
-    this.currentUser = null;
-    localStorage.removeItem('careconnect_user');
-    this.notify();
-  }
-
-  // Caregiver Linking
-  async generateInviteCode(seniorId: string): Promise<InviteCode> {
-    const res = await fetch('/api/care-links/generate-code', {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ seniorId })
+    const res = await fetch(buildApiUrl('/api/auth/csrf'), {
+      method: 'GET',
+      credentials: 'include',
     });
-    const data = await res.json();
-    if (data.invite) return data.invite;
-    throw new Error(data.error || 'Failed to generate invite code');
-  }
-
-  async redeemInviteCode(code: string, caregiverId: string): Promise<{ success: boolean; careLink?: CareLink; error?: string }> {
-    const res = await fetch('/api/care-links/redeem-code', {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ code, caregiverId })
-    });
-    const data = await res.json();
-    if (data.success) {
-      this.notify();
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.csrfToken) {
+      throw new ApiError(
+        data?.error || 'Could not initialize security token.',
+        res.status || 500,
+        data?.code
+      );
     }
-    return data;
+    this.csrfToken = data.csrfToken;
+    return data.csrfToken;
   }
 
-  async getCareLinks(userId: string, role: string): Promise<CareLink[]> {
-    try {
-      const res = await fetch(`/api/care-links?userId=${encodeURIComponent(userId)}&role=${role}`, {
-        headers: this.getHeaders()
-      });
-      if (!res.ok) return [];
-      const data = await res.json();
-      return data.links || [];
-    } catch {
-      return [];
+  private async request<T>(
+    path: string,
+    options: {
+      method?: string;
+      body?: unknown;
+      skipCsrfRetry?: boolean;
+      timeoutMs?: number;
+      signal?: AbortSignal;
+    } = {}
+  ): Promise<T> {
+    const method = (options.method || 'GET').toUpperCase();
+    const isMutating = MUTATING_METHODS.has(method);
+
+    const headers: Record<string, string> = {};
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
     }
-  }
+    if (isMutating) {
+      const token = await this.ensureCsrfToken();
+      headers['X-CSRF-Token'] = token;
+    }
 
-  // Medicines
-  async getMedicines(seniorId: string): Promise<Medicine[]> {
-    try {
-      const res = await fetch(`/api/medicines?seniorId=${encodeURIComponent(seniorId)}`, {
-        headers: this.getHeaders()
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.medicines) {
-          localStorage.setItem(`careconnect_meds_${seniorId}`, JSON.stringify(data.medicines));
-          return data.medicines;
+    const controller =
+      typeof AbortController !== 'undefined' && (options.timeoutMs || options.signal)
+        ? new AbortController()
+        : null;
+    let timedOut = false;
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    let removeAbortListener: (() => void) | undefined;
+
+    if (controller) {
+      if (options.signal) {
+        if (options.signal.aborted) {
+          controller.abort();
+        } else {
+          const onExternalAbort = () => controller.abort();
+          options.signal.addEventListener('abort', onExternalAbort, { once: true });
+          removeAbortListener = () => options.signal?.removeEventListener('abort', onExternalAbort);
         }
       }
-    } catch (e) {
-      console.warn('Network error loading medicines, using cache:', e);
+      if (options.timeoutMs && options.timeoutMs > 0) {
+        timeoutTimer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, options.timeoutMs);
+      }
     }
+
+    let res: Response;
     try {
-      const cached = localStorage.getItem(`careconnect_meds_${seniorId}`);
-      if (cached) return JSON.parse(cached);
-    } catch {
-      // ignore cache parse errors
+      res = await fetch(buildApiUrl(path), {
+        method,
+        headers,
+        credentials: 'include',
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        signal: controller?.signal,
+      });
+    } catch (err: any) {
+      if (timedOut) {
+        throw new ApiError('Request timed out. Please try again.', 504, 'TIMEOUT');
+      }
+      if (err?.name === 'AbortError') {
+        throw new ApiError('Request cancelled.', 499, 'ABORTED');
+      }
+      throw err;
+    } finally {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (removeAbortListener) removeAbortListener();
     }
-    return [];
+
+    const data = await res.json().catch(() => null);
+
+    if (
+      res.status === 403 &&
+      isMutating &&
+      !options.skipCsrfRetry &&
+      (data?.code === 'CSRF_INVALID' || data?.code === 'CSRF_MISSING')
+    ) {
+      await this.ensureCsrfToken(true);
+      return this.request<T>(path, { ...options, skipCsrfRetry: true });
+    }
+
+    if (!res.ok) {
+      if (res.status === 401) {
+        this.currentUser = null;
+      }
+      throw new ApiError(
+        data?.error || `Request failed (${res.status})`,
+        res.status,
+        data?.code,
+        data?.details
+      );
+    }
+
+    return data as T;
   }
 
-  async addMedicine(medicine: Omit<Medicine, 'id'>): Promise<Medicine> {
-    const res = await fetch('/api/medicines', {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(medicine)
+  // ==========================================
+  // 1. AUTHENTICATION & USER PROFILE
+  // ==========================================
+  async register(input: {
+    name: string;
+    role: UserRole;
+    email?: string;
+    phone?: string;
+    password: string;
+    language?: SupportedLanguage;
+    neighborhood?: string;
+  }): Promise<UserProfile> {
+    const data = await this.request<{ success: boolean; user: UserProfile; csrfToken?: string }>(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        body: input,
+      }
+    );
+    if (data.csrfToken) {
+      this.csrfToken = data.csrfToken;
+    }
+    this.currentUser = data.user;
+    this.notify();
+    return data.user;
+  }
+
+  async login(identifier: string, password: string): Promise<UserProfile> {
+    const data = await this.request<{ success: boolean; user: UserProfile; csrfToken?: string }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: { identifier, password },
+      }
+    );
+    if (data.csrfToken) {
+      this.csrfToken = data.csrfToken;
+    }
+    this.currentUser = data.user;
+    this.notify();
+    return data.user;
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await this.request<{ success: boolean }>('/api/auth/logout', {
+        method: 'POST',
+        body: {},
+      });
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) {
+        throw err;
+      }
+    } finally {
+      this.currentUser = null;
+      this.csrfToken = null;
+      this.notify();
+    }
+  }
+
+  async getCurrentUser(): Promise<UserProfile | null> {
+    try {
+      const data = await this.request<{ user: UserProfile }>('/api/auth/me');
+      this.currentUser = data.user;
+      return data.user;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        this.currentUser = null;
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async updateUserProfile(updates: {
+    name?: string;
+    language?: SupportedLanguage;
+    bloodGroup?: string | null;
+    chronicConditions?: string[];
+    allergies?: string[];
+    doctorInfo?: UserProfile['doctorInfo'] | null;
+  }): Promise<UserProfile> {
+    const data = await this.request<{ success: boolean; user: UserProfile }>('/api/users/profile', {
+      method: 'PATCH',
+      body: updates,
     });
-    const data = await res.json();
+    this.currentUser = data.user;
+    this.notify();
+    return data.user;
+  }
+
+  // ==========================================
+  // 2. EMERGENCY CONTACTS & CARE LINKS
+  // ==========================================
+  async getEmergencyContacts(seniorId?: string): Promise<EmergencyContact[]> {
+    const qs = seniorId ? `?seniorId=${encodeURIComponent(seniorId)}` : '';
+    const data = await this.request<{ contacts: EmergencyContact[] }>(`/api/emergency-contacts${qs}`);
+    return data.contacts || [];
+  }
+
+  async addEmergencyContact(contact: {
+    seniorId?: string;
+    name: string;
+    relationship: string;
+    phone: string;
+    email?: string;
+    isPrimary?: boolean;
+    notifyViaSms?: boolean;
+    notifyViaEmail?: boolean;
+    notifyViaCall?: boolean;
+  }): Promise<EmergencyContact> {
+    const data = await this.request<{ success: boolean; contact: EmergencyContact }>(
+      '/api/emergency-contacts',
+      {
+        method: 'POST',
+        body: contact,
+      }
+    );
+    this.notify();
+    return data.contact;
+  }
+
+  async deleteEmergencyContact(contactId: string, seniorId?: string): Promise<void> {
+    const qs = seniorId ? `?seniorId=${encodeURIComponent(seniorId)}` : '';
+    await this.request<{ success: boolean }>(
+      `/api/emergency-contacts/${encodeURIComponent(contactId)}${qs}`,
+      { method: 'DELETE' }
+    );
+    this.notify();
+  }
+
+  async generateInviteCode(): Promise<InviteCode> {
+    const data = await this.request<{ success: boolean; invite: InviteCode }>(
+      '/api/care-links/generate-code',
+      {
+        method: 'POST',
+        body: {},
+      }
+    );
+    return data.invite;
+  }
+
+  async redeemInviteCode(code: string, relationship?: string): Promise<CareLink> {
+    const data = await this.request<{ success: boolean; careLink: CareLink }>(
+      '/api/care-links/redeem-code',
+      {
+        method: 'POST',
+        body: { code, ...(relationship ? { relationship } : {}) },
+      }
+    );
+    this.notify();
+    return data.careLink;
+  }
+
+  async getCareLinks(): Promise<CareLink[]> {
+    const data = await this.request<{ links: CareLink[] }>('/api/care-links');
+    return data.links || [];
+  }
+
+  async revokeCareLink(linkId: string): Promise<void> {
+    await this.request<{ success: boolean }>(`/api/care-links/${encodeURIComponent(linkId)}`, {
+      method: 'DELETE',
+    });
+    this.notify();
+  }
+
+  // ==========================================
+  // 3. MEDICINES & ADHERENCE LOGS
+  // ==========================================
+  async getMedicines(seniorId?: string): Promise<Medicine[]> {
+    const qs = seniorId ? `?seniorId=${encodeURIComponent(seniorId)}` : '';
+    const data = await this.request<{ medicines: Medicine[] }>(`/api/medicines${qs}`);
+    return data.medicines || [];
+  }
+
+  async addMedicine(medicine: {
+    seniorId?: string;
+    name: string;
+    dosage: string;
+    scheduleTimes: string[];
+    mealTiming: Medicine['mealTiming'];
+    instructions?: string;
+    purpose?: string;
+    color?: string;
+    shape?: Medicine['shape'];
+    inventoryRemaining: number;
+    refillThreshold: number;
+  }): Promise<Medicine> {
+    const data = await this.request<{ success: boolean; medicine: Medicine }>('/api/medicines', {
+      method: 'POST',
+      body: medicine,
+    });
     this.notify();
     return data.medicine;
   }
 
   async updateMedicine(id: string, updates: Partial<Medicine>): Promise<Medicine> {
-    const res = await fetch(`/api/medicines/${id}`, {
-      method: 'PUT',
-      headers: this.getHeaders(),
-      body: JSON.stringify(updates)
-    });
-    const data = await res.json();
+    const data = await this.request<{ success: boolean; medicine: Medicine }>(
+      `/api/medicines/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: updates,
+      }
+    );
     this.notify();
     return data.medicine;
   }
 
-  async deleteMedicine(id: string): Promise<boolean> {
-    const res = await fetch(`/api/medicines/${id}`, {
+  async deleteMedicine(id: string): Promise<void> {
+    await this.request<{ success: boolean }>(`/api/medicines/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-      headers: this.getHeaders()
     });
-    const data = await res.json();
     this.notify();
-    return data.success;
   }
 
-  // Medication Logs
-  async getMedicationLogs(seniorId: string, localDate?: string): Promise<MedicationLog[]> {
-    try {
-      const dateParam = localDate ? `&date=${encodeURIComponent(localDate)}` : '';
-      const res = await fetch(`/api/medicines/logs?seniorId=${encodeURIComponent(seniorId)}${dateParam}`, {
-        headers: this.getHeaders()
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const logs: MedicationLog[] = data.logs || [];
-        if (!localDate) {
-          localStorage.setItem(`careconnect_med_logs_${seniorId}`, JSON.stringify(logs));
-        }
-        return logs;
-      }
-    } catch (e) {
-      console.warn('Network error loading medication logs, using cache:', e);
-    }
-    try {
-      const cached = localStorage.getItem(`careconnect_med_logs_${seniorId}`);
-      if (cached) {
-        const parsed: MedicationLog[] = JSON.parse(cached);
-        return localDate ? parsed.filter((l) => l.localDate === localDate) : parsed;
-      }
-    } catch {
-      // ignore cache errors
-    }
-    return [];
+  async getMedicationLogs(seniorId?: string, localDate?: string): Promise<MedicationLog[]> {
+    const params = new URLSearchParams();
+    if (seniorId) params.set('seniorId', seniorId);
+    if (localDate) params.set('date', localDate);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const data = await this.request<{ logs: MedicationLog[] }>(`/api/medicines/logs${qs}`);
+    return data.logs || [];
   }
 
   async logMedication(log: {
-    seniorId: string;
+    seniorId?: string;
     medicineId: string;
-    medicineName: string;
-    dosage: string;
     scheduledTime: string;
-    localDate: string;
-    status: 'taken' | 'skipped' | 'delayed';
+    localDate?: string;
+    status: 'taken' | 'skipped' | 'delayed' | 'missed';
     notes?: string;
   }): Promise<MedicationLog> {
-    const res = await fetch('/api/medicines/log', {
+    const data = await this.request<{ success: boolean; log: MedicationLog }>('/api/medicines/log', {
       method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(log)
+      body: {
+        ...log,
+        localDate: log.localDate || getLocalDateString(),
+      },
     });
-    const data = await res.json();
     this.notify();
     return data.log;
   }
 
-  // SOS Emergency Alerts
-  async triggerSOS(data: {
-    seniorId: string;
-    location?: { lat: number; lng: number; address?: string };
+  // ==========================================
+  // 4. SOS EMERGENCY SYSTEM
+  // ==========================================
+  async triggerSOS(input: {
+    seniorId?: string;
+    location: { lat: number; lng: number; accuracy?: number; address?: string };
     batteryLevel?: number;
-  }): Promise<SOSAlert> {
-    const res = await fetch('/api/sos/trigger', {
+  }): Promise<SOSTriggerResult> {
+    const data = await this.request<{
+      success: boolean;
+      alert: SOSAlert;
+      anyDelivered: boolean;
+      deduplicated?: boolean;
+      manualFallback?: SOSTriggerResult['manualFallback'];
+    }>('/api/sos/trigger', {
       method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data)
+      body: input,
     });
-    const result = await res.json();
     this.notify();
-    return result.alert;
+    return {
+      alert: data.alert,
+      anyDelivered: data.anyDelivered,
+      deduplicated: data.deduplicated,
+      manualFallback: data.manualFallback,
+    };
   }
 
   async getActiveSOS(seniorId?: string): Promise<SOSAlert | null> {
-    try {
-      const url = seniorId ? `/api/sos/active?seniorId=${encodeURIComponent(seniorId)}` : '/api/sos/active';
-      const res = await fetch(url, { headers: this.getHeaders() });
-      if (!res.ok) return null;
-      const data = await res.json();
-      return data.activeAlert || null;
-    } catch {
-      return null;
-    }
+    const qs = seniorId ? `?seniorId=${encodeURIComponent(seniorId)}` : '';
+    const data = await this.request<{ activeAlert: SOSAlert | null }>(`/api/sos/active${qs}`);
+    return data.activeAlert || null;
+  }
+
+  async getSOSHistory(seniorId?: string): Promise<SOSAlert[]> {
+    const qs = seniorId ? `?seniorId=${encodeURIComponent(seniorId)}` : '';
+    const data = await this.request<{ alerts: SOSAlert[] }>(`/api/sos/history${qs}`);
+    return data.alerts || [];
   }
 
   async getAllActiveSOS(): Promise<SOSAlert[]> {
-    try {
-      const res = await fetch('/api/volunteer/sos-alerts', { headers: this.getHeaders() });
-      if (!res.ok) return [];
-      const data = await res.json();
-      return data.alerts || [];
-    } catch {
-      return [];
-    }
+    const data = await this.request<{ alerts: SOSAlert[] }>('/api/volunteer/sos-alerts');
+    return data.alerts || [];
   }
 
   async acknowledgeSOS(
     alertId: string,
-    responderId: string,
     etaMinutes?: number,
-    message?: string,
-    responderRole: 'caregiver' | 'volunteer' = 'caregiver'
+    message?: string
   ): Promise<SOSAlert> {
-    const res = await fetch('/api/sos/acknowledge', {
+    const data = await this.request<{ success: boolean; alert: SOSAlert }>('/api/sos/acknowledge', {
       method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({
+      body: {
         alertId,
-        caregiverId: responderId,
-        responderId,
-        responderRole,
-        etaMinutes,
-        message
-      })
+        ...(etaMinutes !== undefined ? { etaMinutes } : {}),
+        ...(message ? { message } : {}),
+      },
     });
-    const data = await res.json();
     this.notify();
     return data.alert;
   }
 
-  async cancelSOS(alertId: string, reason: string): Promise<SOSAlert> {
-    const res = await fetch('/api/sos/cancel', {
+  async cancelSOS(alertId: string, reason?: string): Promise<SOSAlert> {
+    const data = await this.request<{ success: boolean; alert: SOSAlert }>('/api/sos/cancel', {
       method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ alertId, reason })
+      body: { alertId, ...(reason ? { reason } : {}) },
     });
-    const data = await res.json();
     this.notify();
     return data.alert;
   }
 
-  async pingLocation(alertId: string, lat: number, lng: number, batteryLevel?: number) {
+  async pingLocation(alertId: string, lat: number, lng: number, batteryLevel?: number): Promise<void> {
     try {
-      await fetch('/api/sos/ping-location', {
+      await this.request('/api/sos/ping-location', {
         method: 'POST',
-        headers: this.getHeaders(),
-        body: JSON.stringify({ alertId, lat, lng, batteryLevel })
+        body: { alertId, lat, lng, batteryLevel },
       });
     } catch {
-      // Non-blocking background ping
+      // Non-blocking periodic background ping
     }
   }
 
-  // Check-Ins
-  async getCheckIns(seniorId: string): Promise<CheckIn[]> {
-    try {
-      const res = await fetch(`/api/check-ins?seniorId=${encodeURIComponent(seniorId)}`, {
-        headers: this.getHeaders()
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const checkIns: CheckIn[] = data.checkIns || [];
-        localStorage.setItem(`careconnect_checkins_${seniorId}`, JSON.stringify(checkIns));
-        return checkIns;
-      }
-    } catch (e) {
-      console.warn('Network error loading check-ins, using cache:', e);
-    }
-    try {
-      const cached = localStorage.getItem(`careconnect_checkins_${seniorId}`);
-      if (cached) return JSON.parse(cached);
-    } catch {
-      // ignore cache errors
-    }
-    return [];
+  // ==========================================
+  // 5. CHECK-INS & FAMILY FEED
+  // ==========================================
+  async getCheckIns(seniorId?: string): Promise<CheckIn[]> {
+    const qs = seniorId ? `?seniorId=${encodeURIComponent(seniorId)}` : '';
+    const data = await this.request<{ checkIns: CheckIn[] }>(`/api/check-ins${qs}`);
+    return data.checkIns || [];
   }
 
-  async recordCheckIn(seniorId: string, status: 'great' | 'okay' | 'unwell', note?: string): Promise<CheckIn> {
-    const res = await fetch('/api/check-ins', {
+  async recordCheckIn(
+    seniorId: string | undefined,
+    status: 'great' | 'okay' | 'unwell',
+    note?: string,
+    symptoms?: string[]
+  ): Promise<CheckIn> {
+    const data = await this.request<{ success: boolean; checkIn: CheckIn }>('/api/check-ins', {
       method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ seniorId, status, note, localDate: getLocalDateString() })
+      body: {
+        ...(seniorId ? { seniorId } : {}),
+        status,
+        ...(note ? { note } : {}),
+        ...(symptoms ? { symptoms } : {}),
+        localDate: getLocalDateString(),
+      },
     });
-    const data = await res.json();
     this.notify();
     return data.checkIn;
   }
 
-  // Family Feed
-  async getFamilyPosts(seniorId: string): Promise<FamilyPost[]> {
-    try {
-      const res = await fetch(`/api/family-feed?seniorId=${encodeURIComponent(seniorId)}`, {
-        headers: this.getHeaders()
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const posts: FamilyPost[] = data.posts || [];
-        localStorage.setItem(`careconnect_posts_${seniorId}`, JSON.stringify(posts));
-        return posts;
-      }
-    } catch (e) {
-      console.warn('Network error loading family posts, using cache:', e);
-    }
-    try {
-      const cached = localStorage.getItem(`careconnect_posts_${seniorId}`);
-      if (cached) return JSON.parse(cached);
-    } catch {
-      // ignore cache errors
-    }
-    return [];
+  async getFamilyPosts(seniorId?: string): Promise<FamilyPost[]> {
+    const qs = seniorId ? `?seniorId=${encodeURIComponent(seniorId)}` : '';
+    const data = await this.request<{ posts: FamilyPost[] }>(`/api/family-feed${qs}`);
+    return data.posts || [];
   }
 
-  async addFamilyPost(post: { seniorId: string; authorId: string; authorName: string; authorRole: string; message: string; imageUrl?: string }): Promise<FamilyPost> {
-    const res = await fetch('/api/family-feed', {
+  async addFamilyPost(post: {
+    seniorId?: string;
+    message: string;
+    imageUrl?: string;
+  }): Promise<FamilyPost> {
+    const payload = {
+      ...(post.seniorId ? { seniorId: post.seniorId } : {}),
+      message: post.message,
+      ...(post.imageUrl ? { imageUrl: post.imageUrl } : {}),
+    };
+    const data = await this.request<{ success: boolean; post: FamilyPost }>('/api/family-feed', {
       method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(post)
+      body: payload,
     });
-    const data = await res.json();
     this.notify();
     return data.post;
   }
 
-  // Volunteer Tasks & Availability
-  async getVolunteerTasks(params?: { seniorId?: string; volunteerId?: string; status?: VolunteerTaskStatus }): Promise<VolunteerTask[]> {
-    try {
-      const search = new URLSearchParams();
-      if (params?.seniorId) search.set('seniorId', params.seniorId);
-      if (params?.volunteerId) search.set('volunteerId', params.volunteerId);
-      if (params?.status) search.set('status', params.status);
-      const qs = search.toString() ? `?${search.toString()}` : '';
-      const res = await fetch(`/api/volunteer/tasks${qs}`, {
-        headers: this.getHeaders()
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const tasks: VolunteerTask[] = data.tasks || [];
-        if (!params?.seniorId && !params?.volunteerId && !params?.status) {
-          localStorage.setItem('careconnect_volunteer_tasks', JSON.stringify(tasks));
-        }
-        return tasks;
+  async reactToFamilyPost(postId: string, emoji: string = '❤️'): Promise<FamilyPost> {
+    const data = await this.request<{ success: boolean; post: FamilyPost }>(
+      `/api/family-feed/${encodeURIComponent(postId)}/react`,
+      {
+        method: 'POST',
+        body: { emoji },
       }
-    } catch (e) {
-      console.warn('Network error loading volunteer tasks, using cache:', e);
-    }
-    try {
-      const cached = localStorage.getItem('careconnect_volunteer_tasks');
-      if (cached) {
-        let tasks: VolunteerTask[] = JSON.parse(cached);
-        if (params?.seniorId) tasks = tasks.filter((t) => t.seniorId === params.seniorId);
-        if (params?.volunteerId) tasks = tasks.filter((t) => t.volunteerId === params.volunteerId);
-        if (params?.status) tasks = tasks.filter((t) => t.status === params.status);
-        return tasks;
-      }
-    } catch {
-      // ignore cache errors
-    }
-    return [];
+    );
+    this.notify();
+    return data.post;
+  }
+
+  // ==========================================
+  // 6. VOLUNTEER TASKS & AVAILABILITY
+  // ==========================================
+  async getVolunteerTasks(params?: {
+    seniorId?: string;
+    volunteerId?: string;
+    status?: VolunteerTaskStatus;
+  }): Promise<VolunteerTask[]> {
+    const search = new URLSearchParams();
+    if (params?.seniorId) search.set('seniorId', params.seniorId);
+    if (params?.volunteerId) search.set('volunteerId', params.volunteerId);
+    if (params?.status) search.set('status', params.status);
+    const qs = search.toString() ? `?${search.toString()}` : '';
+    const data = await this.request<{ tasks: VolunteerTask[] }>(`/api/volunteer/tasks${qs}`);
+    return data.tasks || [];
   }
 
   async createVolunteerTask(taskData: {
-    seniorId: string;
-    requestedById: string;
-    requestedByRole: 'senior' | 'caregiver';
+    seniorId?: string;
     category: VolunteerTaskCategory;
     title: string;
     description: string;
@@ -477,79 +634,134 @@ class StorageService {
     preferredTime?: string;
     neighborhood?: string;
   }): Promise<VolunteerTask> {
-    const res = await fetch('/api/volunteer/tasks', {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(taskData)
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to create volunteer request');
+    const data = await this.request<{ success: boolean; task: VolunteerTask }>(
+      '/api/volunteer/tasks',
+      {
+        method: 'POST',
+        body: taskData,
+      }
+    );
     this.notify();
     return data.task;
   }
 
-  async acceptVolunteerTask(taskId: string, volunteerId: string): Promise<VolunteerTask> {
-    const res = await fetch(`/api/volunteer/tasks/${encodeURIComponent(taskId)}/accept`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ volunteerId })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Could not accept task');
+  async acceptVolunteerTask(taskId: string): Promise<VolunteerTask> {
+    const data = await this.request<{ success: boolean; task: VolunteerTask }>(
+      `/api/volunteer/tasks/${encodeURIComponent(taskId)}/accept`,
+      {
+        method: 'POST',
+        body: {},
+      }
+    );
     this.notify();
     return data.task;
   }
 
   async updateVolunteerTaskStatus(
     taskId: string,
-    actorId: string,
-    status: VolunteerTaskStatus,
+    status: 'in_progress' | 'completed' | 'cancelled',
     completionNotes?: string
   ): Promise<VolunteerTask> {
-    const res = await fetch(`/api/volunteer/tasks/${encodeURIComponent(taskId)}/status`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ actorId, status, completionNotes })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Could not update task status');
+    const data = await this.request<{ success: boolean; task: VolunteerTask }>(
+      `/api/volunteer/tasks/${encodeURIComponent(taskId)}/status`,
+      {
+        method: 'POST',
+        body: {
+          status,
+          ...(completionNotes ? { completionNotes } : {}),
+        },
+      }
+    );
     this.notify();
     return data.task;
   }
 
-  async updateVolunteerAvailability(
-    volunteerId: string,
-    updates: { isAvailable?: boolean; radiusKm?: number; neighborhood?: string }
-  ): Promise<UserProfile> {
-    const res = await fetch('/api/volunteer/availability', {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ volunteerId, ...updates })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to update availability');
+  async updateVolunteerAvailability(updates: {
+    isAvailable?: boolean;
+    radiusKm?: number;
+    neighborhood?: string;
+    baseLat?: number;
+    baseLng?: number;
+  }): Promise<UserProfile> {
+    const data = await this.request<{ success: boolean; user: UserProfile }>(
+      '/api/volunteer/availability',
+      {
+        method: 'POST',
+        body: updates,
+      }
+    );
+    this.currentUser = data.user;
     this.notify();
     return data.user;
   }
 
-  // Doctor Clinical Summary
-  async getDoctorSummary(seniorId: string): Promise<DoctorSummaryReport> {
-    const res = await fetch(`/api/doctor-summary?seniorId=${encodeURIComponent(seniorId)}`, {
-      headers: this.getHeaders()
-    });
-    const data = await res.json();
+  // ==========================================
+  // 7. DOCTOR SUMMARY, NOTIFICATIONS & AI
+  // ==========================================
+  async getDoctorSummary(seniorId?: string): Promise<DoctorSummaryReport> {
+    const qs = seniorId ? `?seniorId=${encodeURIComponent(seniorId)}` : '';
+    const data = await this.request<{ summary: DoctorSummaryReport }>(`/api/doctor-summary${qs}`);
     return data.summary;
   }
 
-  // AI Assistant
-  async askAIAssistant(seniorId: string, prompt: string, language: string): Promise<string> {
-    const res = await fetch('/api/ai-assistant', {
+  async getNotifications(): Promise<PersistedNotification[]> {
+    const data = await this.request<{ notifications: PersistedNotification[] }>('/api/notifications');
+    return data.notifications || [];
+  }
+
+  async markNotificationRead(id: string): Promise<void> {
+    await this.request<{ success: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
       method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ seniorId, prompt, language })
+      body: {},
     });
-    const data = await res.json();
-    return data.reply || 'CareMitra is here with you.';
+  }
+
+  async markAllNotificationsRead(): Promise<void> {
+    await this.request<{ success: boolean }>('/api/notifications/read-all', {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  async askAIAssistant(
+    seniorId: string | undefined,
+    prompt: string,
+    language: SupportedLanguage,
+    history?: Array<{ sender: 'user' | 'assistant'; text: string }>,
+    options?: { timeoutMs?: number; signal?: AbortSignal }
+  ): Promise<string> {
+    const data = await this.request<{ reply: string; model?: string }>('/api/ai-assistant', {
+      method: 'POST',
+      timeoutMs: options?.timeoutMs ?? 22000,
+      signal: options?.signal,
+      body: {
+        ...(seniorId ? { seniorId } : {}),
+        prompt,
+        language,
+        ...(history && history.length > 0 ? { history } : {}),
+      },
+    });
+    return data.reply;
+  }
+
+  async synthesizeSpeech(
+    text: string,
+    language: SupportedLanguage,
+    options?: { timeoutMs?: number; signal?: AbortSignal }
+  ): Promise<{
+    audioBase64?: string;
+    mimeType?: string;
+    translatedText?: string;
+    cooldown?: boolean;
+    retryAfterMs?: number;
+    fallback?: boolean;
+  }> {
+    return this.request('/api/tts', {
+      method: 'POST',
+      timeoutMs: options?.timeoutMs ?? 18000,
+      signal: options?.signal,
+      body: { text, language },
+    });
   }
 }
 

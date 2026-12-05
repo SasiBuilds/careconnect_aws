@@ -4,129 +4,122 @@ import {
   Users,
   ShieldCheck,
   Shield,
-  UserCheck,
   ArrowLeft,
-  CheckCircle2,
+  Eye,
+  EyeOff,
+  LogIn,
+  UserPlus,
 } from 'lucide-react';
-import { UserProfile, UserRole } from '../types';
+import { SupportedLanguage, UserProfile, UserRole } from '../types';
 import { storageService } from '../services/storageService';
+import { getTranslation } from '../utils/translations';
 
 interface LoginPageProps {
   initialRole?: UserRole;
+  initialMode?: 'login' | 'register';
+  defaultLanguage?: SupportedLanguage;
+  onLanguageChange?: (lang: SupportedLanguage) => void;
   onBackToIntro: () => void;
   onLoginSuccess: (user: UserProfile) => void;
 }
 
-const ROLE_DEFAULTS: Record<UserRole, { profileId: string; name: string; phone: string }> = {
-  senior: {
-    profileId: 'senior-001',
-    name: 'Rama Rao Garu',
-    phone: '+91 98765 43210',
-  },
-  caregiver: {
-    profileId: 'caregiver-001',
-    name: 'Priya Rao',
-    phone: '+91 98480 22338',
-  },
-  volunteer: {
-    profileId: 'volunteer-001',
-    name: 'Karthikeya Sharma',
-    phone: '+91 98480 77889',
-  },
-};
-
 export const LoginPage: React.FC<LoginPageProps> = ({
   initialRole = 'senior',
+  initialMode = 'login',
+  defaultLanguage = 'te',
+  onLanguageChange,
   onBackToIntro,
   onLoginSuccess,
 }) => {
+  const [authMode, setAuthMode] = useState<'login' | 'register'>(initialMode);
   const [role, setRole] = useState<UserRole>(initialRole);
-  const [phone, setPhone] = useState(ROLE_DEFAULTS[initialRole].phone);
-  const [name, setName] = useState(ROLE_DEFAULTS[initialRole].name);
-  const [step, setStep] = useState<'phone' | 'otp'>('phone');
-  const [otp, setOtp] = useState('');
-  const [debugCode, setDebugCode] = useState<string | null>(null);
+
+  // Shared & Login fields
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Registration fields
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [language, setLanguage] = useState<SupportedLanguage>(defaultLanguage);
+  const [neighborhood, setNeighborhood] = useState('');
+
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setRole(initialRole);
-    setPhone(ROLE_DEFAULTS[initialRole].phone);
-    setName(ROLE_DEFAULTS[initialRole].name);
-    setStep('phone');
+    setAuthMode(initialMode);
+    setLanguage(defaultLanguage);
     setErrorMsg(null);
-  }, [initialRole]);
+  }, [initialRole, initialMode, defaultLanguage]);
 
-  const handleSelectRole = (selected: UserRole) => {
-    setRole(selected);
-    setPhone(ROLE_DEFAULTS[selected].phone);
-    setName(ROLE_DEFAULTS[selected].name);
+  const handleSwitchMode = (nextMode: 'login' | 'register') => {
+    setAuthMode(nextMode);
     setErrorMsg(null);
   };
 
-  const handleSendOTP = async (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!phone.trim()) {
-      setErrorMsg('Please enter your mobile number.');
+    if (!identifier.trim() || !password) {
+      setErrorMsg('Please enter your email or phone number and password.');
       return;
     }
 
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await storageService.sendOTP(phone.trim(), role, name.trim());
-      if (res.success) {
-        if (res.debugCode) {
-          setDebugCode(res.debugCode);
-          setOtp(res.debugCode);
-        }
-        setStep('otp');
-      } else {
-        setErrorMsg(res.message || 'Could not send verification code.');
-      }
+      const user = await storageService.login(identifier.trim(), password);
+      onLoginSuccess(user);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Network error while sending code.');
+      setErrorMsg(err?.message || 'Unable to sign in. Please check your credentials.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleVerifyOTP = async (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!otp.trim()) return;
+    if (name.trim().length < 2) {
+      setErrorMsg('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    if (!email.trim() && !phone.trim()) {
+      setErrorMsg('Please enter either an email address or a mobile phone number.');
+      return;
+    }
+    if (password.length < 8) {
+      setErrorMsg('Password must be at least 8 characters long.');
+      return;
+    }
 
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await storageService.verifyOTP(phone.trim(), otp.trim());
-      if (res.success && res.user) {
-        onLoginSuccess(res.user);
-      } else {
-        setErrorMsg(res.error || 'Invalid verification code.');
-      }
+      const user = await storageService.register({
+        name: name.trim(),
+        role,
+        email: email.trim() || undefined,
+        phone: phone.trim() || undefined,
+        password,
+        language,
+        neighborhood: role === 'volunteer' && neighborhood.trim() ? neighborhood.trim() : undefined,
+      });
+      onLoginSuccess(user);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Verification failed.');
+      setErrorMsg(err?.message || 'Could not create account. Please review your details.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleInstantRoleDemo = async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const profileId = ROLE_DEFAULTS[role].profileId;
-      const user = await storageService.getCurrentUser(profileId);
-      if (user) {
-        onLoginSuccess(user);
-      } else {
-        setErrorMsg('Could not load profile. Try OTP verification.');
-      }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Sign-in error.');
-    } finally {
-      setLoading(false);
-    }
+  const t = getTranslation(language);
+
+  const handleLanguageSelect = (nextLang: SupportedLanguage) => {
+    setLanguage(nextLang);
+    onLanguageChange?.(nextLang);
   };
 
   const roleCards: {
@@ -137,27 +130,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   }[] = [
     {
       id: 'senior',
-      title: 'Senior',
-      subtitle: 'Stay safe, healthy and connected',
+      title: t.roleSeniorTitle,
+      subtitle: t.roleSeniorSub,
       icon: <HeartPulse className="w-5 h-5" />,
     },
     {
       id: 'caregiver',
-      title: 'Family',
-      subtitle: 'Stay connected with your loved ones',
+      title: t.roleFamilyTitle,
+      subtitle: t.roleFamilySub,
       icon: <Users className="w-5 h-5" />,
     },
     {
       id: 'volunteer',
-      title: 'Volunteer',
-      subtitle: 'Help seniors when they need you',
+      title: t.roleVolunteerTitle,
+      subtitle: t.roleVolunteerSub,
       icon: <ShieldCheck className="w-5 h-5" />,
     },
   ];
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-white font-sans antialiased">
-      {/* Left Dark Gradient Panel matching reference login screenshot */}
+      {/* Left Dark Gradient Panel */}
       <div className="bg-gradient-to-br from-[#060d18] via-[#071923] to-[#0b2b29] text-white p-8 sm:p-12 lg:p-16 flex flex-col justify-between gap-10">
         <div className="flex items-center justify-between">
           <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center">
@@ -170,20 +163,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to CareConnect</span>
+            <span>{t.backToIntro}</span>
           </button>
         </div>
 
         <div className="max-w-md space-y-5 my-auto">
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-400">
-            WELCOME BACK
+            {authMode === 'login' ? t.loginWelcomeBack : t.loginCreateHeader}
           </p>
           <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.08]">
-            Care that feels
-            <span className="block mt-1">closer.</span>
+            {t.landingHeroLead}
+            <span className="block mt-1">{t.landingHeroAccent}</span>
           </h1>
           <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-            One simple platform connecting seniors, families and volunteers when it matters most.
+            {t.tagline}
           </p>
         </div>
 
@@ -192,97 +185,120 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <Shield className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-sm font-bold text-white">Always connected</p>
+            <p className="text-sm font-bold text-white">CareConnect Security</p>
             <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              Emergency support, family updates and assistance — all in one place.
+              Role-scoped access, verified family care links, and secure emergency coordination in one place.
             </p>
           </div>
         </div>
       </div>
 
-      {/* Right White Sign-In & Role Selection Panel */}
+      {/* Right White Authentication Panel */}
       <div className="flex items-center justify-center p-6 sm:p-10 lg:p-16 bg-white">
         <div className="w-full max-w-md space-y-6">
-          <div>
-            <p className="text-sm font-bold text-emerald-600">CareConnect</p>
-            <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 mt-1">
-              How will you use CareConnect?
-            </h2>
-            <p className="text-sm text-slate-500 mt-1">Choose your role to continue.</p>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-emerald-600">CareConnect</p>
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 mt-1">
+                {authMode === 'login' ? t.loginSignInTitle : t.loginRegisterTitle}
+              </h2>
+            </div>
+
+            <div className="flex rounded-lg p-0.5 bg-slate-100 border border-slate-200 shrink-0">
+              {(['te', 'hi', 'en'] as SupportedLanguage[]).map((langCode) => (
+                <button
+                  key={langCode}
+                  type="button"
+                  onClick={() => handleLanguageSelect(langCode)}
+                  className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    language === langCode
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {langCode === 'te' ? 'తెలుగు' : langCode === 'hi' ? 'हिन्दी' : 'EN'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Auth Mode Switcher Tabs */}
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => handleSwitchMode('login')}
+              className={`min-h-[42px] rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+                authMode === 'login'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t.signIn}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchMode('register')}
+              className={`min-h-[42px] rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+                authMode === 'register'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t.createAccount}
+            </button>
           </div>
 
           {errorMsg && (
-            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold"
+            >
               {errorMsg}
             </div>
           )}
 
-          {/* Stacked Role Selection Cards */}
-          <div className="space-y-3" role="radiogroup" aria-label="Select your role">
-            {roleCards.map((item) => {
-              const selected = role === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => handleSelectRole(item.id)}
-                  className={`w-full p-4 rounded-2xl border text-left transition-all flex items-center justify-between gap-4 ${
-                    selected
-                      ? 'bg-[#0b1220] border-[#0b1220] text-white shadow-md'
-                      : 'bg-white border-slate-200 hover:border-slate-300 text-slate-900'
-                  }`}
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div
-                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                        selected
-                          ? 'bg-white/10 text-white'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {item.icon}
-                    </div>
-                    <div>
-                      <p className={`text-sm font-bold ${selected ? 'text-white' : 'text-slate-900'}`}>
-                        {item.title}
-                      </p>
-                      <p className={`text-xs mt-0.5 ${selected ? 'text-slate-300' : 'text-slate-500'}`}>
-                        {item.subtitle}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Radio Ring */}
-                  <div
-                    className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border-2 ${
-                      selected
-                        ? 'border-white bg-white'
-                        : 'border-slate-300 bg-transparent'
-                    }`}
-                  >
-                    {selected && <div className="w-2 h-2 rounded-full bg-[#0b1220]" />}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {step === 'phone' ? (
-            <form onSubmit={handleSendOTP} className="space-y-4 pt-1">
+          {authMode === 'login' ? (
+            <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Mobile number
+                <label htmlFor="login-identifier" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {t.loginIdentifierLabel}
                 </label>
                 <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Enter your mobile number"
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900 tabular-nums"
+                  id="login-identifier"
+                  type="text"
+                  autoComplete="username"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="name@example.com or +919876543210"
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
                   required
                 />
+              </div>
+
+              <div>
+                <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {t.loginPasswordLabel}
+                </label>
+                <div className="relative">
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full min-h-[46px] pl-4 pr-11 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((p) => !p)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-500 hover:text-slate-800"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <button
@@ -290,61 +306,190 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 disabled={loading}
                 className="w-full min-h-[48px] py-3 rounded-xl bg-[#0b1220] hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2"
               >
-                <span>{loading ? 'Sending Verification OTP...' : 'Continue'}</span>
-                <UserCheck className="w-4 h-4" />
+                <LogIn className="w-4 h-4" />
+                <span>{loading ? '...' : t.loginSubmitBtn}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleInstantRoleDemo}
-                disabled={loading}
-                className="w-full min-h-[38px] py-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 transition-colors"
-              >
-                Quick Enter as {role === 'caregiver' ? 'Family Caregiver' : role === 'volunteer' ? 'Volunteer' : 'Senior'} ({ROLE_DEFAULTS[role].name})
-              </button>
+              <p className="text-center text-xs text-slate-500 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchMode('register')}
+                  className="font-semibold text-emerald-700 hover:underline"
+                >
+                  {t.createAccount}
+                </button>
+              </p>
             </form>
           ) : (
-            <form onSubmit={handleVerifyOTP} className="space-y-4 pt-1">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
-                Verification code sent to{' '}
-                <span className="font-bold text-slate-900 tabular-nums">{phone}</span>
-                {debugCode && (
-                  <span className="block mt-1 text-emerald-700 font-semibold tabular-nums">
-                    Verification OTP: <span className="font-mono">{debugCode}</span> (auto-filled)
-                  </span>
-                )}
+            <form onSubmit={handleRegister} className="space-y-4">
+              {/* Stacked Role Selection Cards */}
+              <div className="space-y-2.5" role="radiogroup" aria-label="Select your role">
+                {roleCards.map((item) => {
+                  const selected = role === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        setRole(item.id);
+                        setErrorMsg(null);
+                      }}
+                      className={`w-full p-3.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-4 ${
+                        selected
+                          ? 'bg-[#0b1220] border-[#0b1220] text-white shadow-md'
+                          : 'bg-white border-slate-200 hover:border-slate-300 text-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            selected ? 'bg-white/10 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {item.icon}
+                        </div>
+                        <div>
+                          <p className={`text-sm font-bold ${selected ? 'text-white' : 'text-slate-900'}`}>
+                            {item.title}
+                          </p>
+                          <p className={`text-xs mt-0.5 ${selected ? 'text-slate-300' : 'text-slate-500'}`}>
+                            {item.subtitle}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div
+                        className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border-2 ${
+                          selected ? 'border-white bg-white' : 'border-slate-300 bg-transparent'
+                        }`}
+                      >
+                        {selected && <div className="w-2 h-2 rounded-full bg-[#0b1220]" />}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  6-Digit Verification OTP
+                <label htmlFor="reg-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t.fullNameLabel}
                 </label>
                 <input
+                  id="reg-name"
                   type="text"
-                  maxLength={6}
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="123456"
-                  className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center font-mono text-lg tracking-widest font-bold text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900 tabular-nums"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={t.fullNameLabel}
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
                   required
                 />
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="reg-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t.emailLabel}
+                  </label>
+                  <input
+                    id="reg-email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="reg-phone" className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t.phoneLabel}
+                  </label>
+                  <input
+                    id="reg-phone"
+                    type="tel"
+                    autoComplete="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900 tabular-nums"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 -mt-2">
+                Provide at least an email address or phone number.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="reg-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t.loginPasswordLabel} (min 8 chars)
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="reg-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      minLength={8}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full min-h-[44px] pl-3.5 pr-10 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((p) => !p)}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-slate-500 hover:text-slate-800"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="reg-language" className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t.preferredLanguageLabel}
+                  </label>
+                  <select
+                    id="reg-language"
+                    value={language}
+                    onChange={(e) => handleLanguageSelect(e.target.value as SupportedLanguage)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
+                  >
+                    <option value="te">తెలుగు (Telugu)</option>
+                    <option value="hi">हिन्दी (Hindi)</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+              </div>
+
+              {role === 'volunteer' && (
+                <div>
+                  <label htmlFor="reg-neighborhood" className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t.neighborhoodLabel}
+                  </label>
+                  <input
+                    id="reg-neighborhood"
+                    type="text"
+                    value={neighborhood}
+                    onChange={(e) => setNeighborhood(e.target.value)}
+                    placeholder="e.g. Banjara Hills, Hyderabad"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-slate-900"
+                  />
+                </div>
+              )}
 
               <button
                 type="submit"
                 disabled={loading}
                 className="w-full min-h-[48px] py-3 rounded-xl bg-[#0b1220] hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{loading ? 'Verifying...' : 'Verify & Open Dashboard'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setStep('phone')}
-                className="w-full text-center text-xs font-semibold text-slate-500 hover:text-slate-800 py-1"
-              >
-                Change mobile number or role
+                <UserPlus className="w-4 h-4" />
+                <span>{loading ? '...' : t.registerSubmitBtn}</span>
               </button>
             </form>
           )}

@@ -27,6 +27,7 @@ export const MedicineSection: React.FC<MedicineSectionProps> = ({
   const todayStr = getLocalDateString();
   const [activeTab, setActiveTab] = useState<'all' | 'morning' | 'afternoon' | 'evening' | 'night'>('all');
   const [loggingId, setLoggingId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   interface ScheduledDose {
     medicine: Medicine;
@@ -66,29 +67,29 @@ export const MedicineSection: React.FC<MedicineSectionProps> = ({
   const handleMarkTaken = async (dose: ScheduledDose) => {
     const key = `${dose.medicine.id}-${dose.time}`;
     setLoggingId(key);
+    setErrorMsg(null);
 
     try {
       await storageService.logMedication({
         seniorId,
         medicineId: dose.medicine.id,
-        medicineName: dose.medicine.name,
-        dosage: dose.medicine.dosage,
         scheduledTime: dose.time,
         localDate: todayStr,
         status: 'taken',
         notes: `Taken at ${new Date().toLocaleTimeString()}`,
       });
 
-      const speakMsg = language === 'te'
-        ? `${dose.medicine.name} మందు వేసుకున్నట్లు నమోదయింది.`
-        : language === 'hi'
-        ? `${dose.medicine.name} दवा दर्ज कर ली गई है।`
-        : `${dose.medicine.name} marked as taken.`;
+      const speakMsg =
+        language === 'te'
+          ? `${dose.medicine.name} మందు వేసుకున్నట్లు నమోదయింది.`
+          : language === 'hi'
+          ? `${dose.medicine.name} दवा दर्ज कर ली गई है।`
+          : `${dose.medicine.name} marked as taken.`;
       speakText(speakMsg, language);
 
       onLogUpdate();
-    } catch (e) {
-      console.error('Failed to log dose:', e);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not save medication dose. Please try again.');
     } finally {
       setLoggingId(null);
     }
@@ -190,10 +191,20 @@ export const MedicineSection: React.FC<MedicineSectionProps> = ({
         ))}
       </div>
 
+      {errorMsg && (
+        <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+          {errorMsg}
+        </div>
+      )}
+
       <div className="divide-y divide-slate-100">
         {filteredDoses.length === 0 ? (
           <div className="text-center py-10 text-slate-500 font-medium">
-            <p>No medicines scheduled in this time slot.</p>
+            <p>
+              {medicines.length === 0
+                ? 'No prescriptions added yet. Linked caregivers can add medicines from the Family Dashboard.'
+                : 'No medicines scheduled in this time slot.'}
+            </p>
           </div>
         ) : (
           filteredDoses.map((dose, idx) => {

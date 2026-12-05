@@ -1,0 +1,40 @@
+name: CI Verification
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  verify:
+    name: Test, Typecheck, Build & Docker Smoke Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Run automated test suite
+        run: npm test
+
+      - name: Run TypeScript type check
+        run: npm run lint
+
+      - name: Run frontend and server production builds
+        run: |
+          npm run build
+          npm run build:server
+
+      - name: Verify production Docker image builds
+        run: docker build --build-arg VITE_API_BASE_URL="" -t careconnect-ci:check .

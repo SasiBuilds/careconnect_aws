@@ -7,8 +7,10 @@ export interface EmergencyContact {
   name: string;
   relationship: string;
   phone: string;
+  email?: string;
   isPrimary: boolean;
   notifyViaSms: boolean;
+  notifyViaEmail?: boolean;
   notifyViaCall: boolean;
 }
 
@@ -26,6 +28,8 @@ export interface VolunteerProfileDetails {
   badgeNumber?: string;
   neighborhood: string;
   radiusKm: number;
+  baseLat?: number;
+  baseLng?: number;
   skills: string[];
   isAvailable: boolean;
   completedTasksCount: number;
@@ -34,6 +38,7 @@ export interface VolunteerProfileDetails {
 
 export interface UserProfile {
   id: string;
+  email?: string;
   phone: string;
   name: string;
   role: UserRole;
@@ -98,7 +103,7 @@ export interface MedicationLog {
   scheduledTime: string; // e.g. "08:00"
   recordedAt: string;    // ISO timestamp
   localDate: string;     // YYYY-MM-DD in user's local timezone
-  status: 'taken' | 'skipped' | 'delayed';
+  status: 'taken' | 'skipped' | 'delayed' | 'missed';
   notes?: string;
 }
 
@@ -106,6 +111,8 @@ export type SOSStatus =
   | 'triggered'
   | 'delivering'
   | 'delivered'
+  | 'partial_failure'
+  | 'failed'
   | 'acknowledged'
   | 'resolved'
   | 'cancelled';
@@ -113,8 +120,11 @@ export type SOSStatus =
 export interface ContactNotificationStatus {
   name: string;
   phone: string;
+  channel?: 'sms' | 'email';
   status: 'queued' | 'sent' | 'delivered' | 'failed';
-  provider: string; // e.g., 'Twilio / MSG91 Gateway'
+  provider: string; // e.g., 'local-dev-mock', 'aws-sns', 'unconfigured'
+  providerMessageId?: string;
+  errorMessage?: string;
   timestamp: string;
 }
 
@@ -230,3 +240,27 @@ export interface AIAssistantMessage {
   timestamp: string;
   isAudio?: boolean;
 }
+
+export interface PersistedNotification {
+  id: string;
+  userId: string;
+  seniorId?: string | null;
+  type: 'sos' | 'missed_dose' | 'low_stock' | 'check_in' | 'volunteer' | 'family';
+  severity: 'critical' | 'warning' | 'info' | 'success';
+  title: string;
+  message: string;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
+}
+
+export interface SOSTriggerResult {
+  alert: SOSAlert;
+  anyDelivered: boolean;
+  deduplicated?: boolean;
+  manualFallback?: {
+    emergencyNumbers: string[];
+    contacts: EmergencyContact[];
+  };
+}
+

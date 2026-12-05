@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   HandHelping,
   ShieldAlert,
@@ -57,54 +57,117 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
   const [completionNotesMap, setCompletionNotesMap] = useState<Record<string, string>>({});
   const [sosEta, setSosEta] = useState('8');
   const [acknowledgingSosId, setAcknowledgingSosId] = useState<string | null>(null);
+  const [savingGeo, setSavingGeo] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
   const details = volunteerUser.volunteerDetails || {
-    isVerified: true,
-    badgeNumber: 'CC-VOL-408',
-    neighborhood: 'Banjara Hills, Hyderabad',
+    isVerified: false,
+    badgeNumber: undefined,
+    neighborhood: 'Local Area',
     radiusKm: 5,
-    skills: ['Pharmacy Pickup', 'Hospital Escort', 'First Aid Certified'],
+    skills: ['Errands', 'Companionship'],
     isAvailable: true,
-    completedTasksCount: 14,
-    hoursContributed: 28,
+    completedTasksCount: 0,
+    hoursContributed: 0,
   };
+
+  useEffect(() => {
+    setRadiusKm(volunteerUser.volunteerDetails?.radiusKm ?? 5);
+    setIsAvailable(volunteerUser.volunteerDetails?.isAvailable ?? true);
+  }, [
+    volunteerUser.id,
+    volunteerUser.volunteerDetails?.radiusKm,
+    volunteerUser.volunteerDetails?.isAvailable,
+  ]);
+
+  useEffect(() => {
+    setFeedback(null);
+    setCompletionNotesMap({});
+    setCategoryFilter('all');
+  }, [volunteerUser.id]);
 
   const handleToggleAvailability = async () => {
     const next = !isAvailable;
     setIsAvailable(next);
+    setFeedback(null);
     try {
-      const updated = await storageService.updateVolunteerAvailability(volunteerUser.id, {
+      const updated = await storageService.updateVolunteerAvailability({
         isAvailable: next,
         radiusKm,
       });
       onUserUpdated(updated);
-    } catch (e) {
-      console.error('Availability update error:', e);
+      setFeedback({ type: 'success', text: next ? 'You are now on duty for nearby requests.' : 'You are now marked off duty.' });
+    } catch (e: any) {
       setIsAvailable(!next);
+      setFeedback({ type: 'error', text: e?.message || 'Could not update availability.' });
     }
   };
 
   const handleRadiusChange = async (newRadius: number) => {
+    const prev = radiusKm;
     setRadiusKm(newRadius);
+    setFeedback(null);
     try {
-      const updated = await storageService.updateVolunteerAvailability(volunteerUser.id, {
+      const updated = await storageService.updateVolunteerAvailability({
         isAvailable,
         radiusKm: newRadius,
       });
       onUserUpdated(updated);
-    } catch (e) {
-      console.error('Radius update error:', e);
+      setFeedback({ type: 'success', text: `Service radius updated to ${newRadius} km.` });
+    } catch (e: any) {
+      setRadiusKm(prev);
+      setFeedback({ type: 'error', text: e?.message || 'Could not update radius.' });
     }
+  };
+
+  const handleSetCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setFeedback({ type: 'error', text: 'Device GPS is unavailable in this browser. Locality matching remains active.' });
+      return;
+    }
+    setSavingGeo(true);
+    setFeedback(null);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const updated = await storageService.updateVolunteerAvailability({
+            isAvailable,
+            radiusKm,
+            baseLat: pos.coords.latitude,
+            baseLng: pos.coords.longitude,
+          });
+          onUserUpdated(updated);
+          setFeedback({
+            type: 'success',
+            text: `GPS base location saved (${radiusKm} km radius matching active).`,
+          });
+        } catch (e: any) {
+          setFeedback({ type: 'error', text: e?.message || 'Could not save GPS base location.' });
+        } finally {
+          setSavingGeo(false);
+        }
+      },
+      () => {
+        setSavingGeo(false);
+        setFeedback({
+          type: 'error',
+          text: 'Location permission was denied or unavailable. Neighborhood matching remains active.',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
   };
 
   const handleAcceptTask = async (taskId: string) => {
     setBusyTaskId(taskId);
+    setFeedback(null);
     try {
-      await storageService.acceptVolunteerTask(taskId, volunteerUser.id);
+      await storageService.acceptVolunteerTask(taskId);
+      setFeedback({ type: 'success', text: 'Request accepted and added to My Tasks.' });
       onSelectSection('mine');
       onRefreshData();
-    } catch (e) {
-      console.error('Accept task error:', e);
+    } catch (e: any) {
+      setFeedback({ type: 'error', text: e?.message || 'Could not accept this request.' });
     } finally {
       setBusyTaskId(null);
     }
@@ -112,20 +175,23 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
 
   const handleUpdateTaskStatus = async (taskId: string, nextStatus: 'in_progress' | 'completed') => {
     setBusyTaskId(taskId);
+    setFeedback(null);
     try {
       await storageService.updateVolunteerTaskStatus(
         taskId,
-        volunteerUser.id,
         nextStatus,
         completionNotesMap[taskId]
       );
       if (nextStatus === 'completed') {
-        const refreshedUser = await storageService.getCurrentUser(volunteerUser.id);
+        const refreshedUser = await storageService.getCurrentUser();
         if (refreshedUser) onUserUpdated(refreshedUser);
+        setFeedback({ type: 'success', text: 'Task marked completed. Thank you for helping!' });
+      } else {
+        setFeedback({ type: 'success', text: 'Task marked in progress.' });
       }
       onRefreshData();
-    } catch (e) {
-      console.error('Task status update error:', e);
+    } catch (e: any) {
+      setFeedback({ type: 'error', text: e?.message || 'Could not update task status.' });
     } finally {
       setBusyTaskId(null);
     }
@@ -133,17 +199,17 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
 
   const handleRespondToSOS = async (alertId: string) => {
     setAcknowledgingSosId(alertId);
+    setFeedback(null);
     try {
       await storageService.acknowledgeSOS(
         alertId,
-        volunteerUser.id,
         parseInt(sosEta, 10) || 8,
-        `Verified neighborhood volunteer ${volunteerUser.name} is on the way to assist!`,
-        'volunteer'
+        `Verified neighborhood volunteer ${volunteerUser.name} is on the way to assist!`
       );
+      setFeedback({ type: 'success', text: 'SOS response logged. Senior has been notified of your ETA.' });
       onRefreshData();
-    } catch (e) {
-      console.error('Volunteer SOS respond error:', e);
+    } catch (e: any) {
+      setFeedback({ type: 'error', text: e?.message || 'Could not acknowledge SOS alert.' });
     } finally {
       setAcknowledgingSosId(null);
     }
@@ -178,6 +244,22 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
 
   return (
     <div className="space-y-8">
+      {feedback && (
+        <div
+          role={feedback.type === 'error' ? 'alert' : undefined}
+          className={`p-3.5 rounded-2xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+            feedback.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* 1. Nearby Emergency SOS Backup Responder Panel */}
       {activeSOSList.length > 0 && (
         <section className="rounded-3xl p-6 sm:p-8 bg-red-600 text-white border-2 border-red-400">
@@ -195,7 +277,7 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
                 </h3>
                 <p className="text-xs text-red-100 mt-1 flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5" />
-                  {activeSOSList[0].location.address || 'Banjara Hills, Hyderabad'}
+                  {activeSOSList[0].location.address || `${activeSOSList[0].location.lat}, ${activeSOSList[0].location.lng}`}
                 </p>
               </div>
             </div>
@@ -242,14 +324,19 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-2xl font-bold text-slate-900">{volunteerUser.name}</h2>
-                {details.isVerified && (
+                {details.isVerified ? (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
-                    <ShieldCheck className="w-4 h-4" /> Verified Volunteer
+                    <ShieldCheck className="w-4 h-4" /> {t.volunteerVerifiedBadge}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-lg">
+                    {t.volunteerPendingBadge}
                   </span>
                 )}
               </div>
               <p className="text-xs text-slate-500 font-medium mt-1 tabular-nums">
-                Badge {details.badgeNumber} · {details.neighborhood} · {details.skills.join(' · ')}
+                {details.badgeNumber ? `Badge ${details.badgeNumber} · ` : ''}
+                {details.neighborhood} · {details.skills.join(' · ')}
               </p>
             </div>
           </div>
@@ -267,6 +354,27 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
                 <option value={10}>10 km</option>
               </select>
             </div>
+
+            <button
+              type="button"
+              onClick={handleSetCurrentLocation}
+              disabled={savingGeo}
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                typeof details.baseLat === 'number' && typeof details.baseLng === 'number'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+              title="Use your device GPS for exact service-radius SOS matching"
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              <span>
+                {savingGeo
+                  ? 'Locating...'
+                  : typeof details.baseLat === 'number' && typeof details.baseLng === 'number'
+                  ? 'GPS Radius Active'
+                  : 'Set GPS Location'}
+              </span>
+            </button>
 
             <button
               onClick={handleToggleAvailability}
@@ -296,7 +404,7 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
             onClick={() => onSelectSection('open')}
             className="text-left p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-teal-300 transition-colors"
           >
-            <p className="text-xs font-semibold text-slate-500">Open Nearby Requests</p>
+            <p className="text-xs font-semibold text-slate-500">{t.volunteerOpenNearby}</p>
             <p className="text-3xl font-bold text-slate-900 mt-1 tabular-nums">{openTasks.length}</p>
             <p className="text-xs text-slate-500 mt-1">Within {radiusKm} km of {details.neighborhood.split(',')[0]}</p>
           </button>
@@ -306,7 +414,7 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
             onClick={() => onSelectSection('mine')}
             className="text-left p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-teal-300 transition-colors"
           >
-            <p className="text-xs font-semibold text-slate-500">My Active Assignments</p>
+            <p className="text-xs font-semibold text-slate-500">{t.volunteerMyActive}</p>
             <p className="text-3xl font-bold text-teal-700 mt-1 tabular-nums">{myActiveTasks.length}</p>
             <p className="text-xs text-slate-500 mt-1">Seniors currently waiting on your visit</p>
           </button>
@@ -316,7 +424,7 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
             onClick={() => onSelectSection('completed')}
             className="text-left p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-teal-300 transition-colors"
           >
-            <p className="text-xs font-semibold text-slate-500">Service Record</p>
+            <p className="text-xs font-semibold text-slate-500">{t.volunteerServiceRecord}</p>
             <p className="text-3xl font-bold text-emerald-600 mt-1 tabular-nums">
               {details.completedTasksCount} <span className="text-sm font-semibold text-slate-600">tasks · {details.hoursContributed} hrs</span>
             </p>
@@ -335,9 +443,9 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
 
           <div className="flex p-1 bg-slate-100 rounded-xl w-fit">
             {[
-              { id: 'open', label: `Open (${openTasks.length})` },
-              { id: 'mine', label: `My Tasks (${myActiveTasks.length})` },
-              { id: 'completed', label: `Completed (${completedTasks.length})` },
+              { id: 'open', label: `${t.navOpenRequests} (${openTasks.length})` },
+              { id: 'mine', label: `${t.navMyTasks} (${myActiveTasks.length})` },
+              { id: 'completed', label: `${t.navCompleted} (${completedTasks.length})` },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -437,13 +545,15 @@ export const VolunteerModule: React.FC<VolunteerModuleProps> = ({
 
                       {task.status === 'accepted' && (
                         <>
-                          <a
-                            href={`tel:${task.seniorPhone}`}
-                            className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap"
-                          >
-                            <PhoneCall className="w-4 h-4" />
-                            <span>Call Senior</span>
-                          </a>
+                          {task.seniorPhone && (
+                            <a
+                              href={`tel:${task.seniorPhone}`}
+                              className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <PhoneCall className="w-4 h-4" />
+                              <span>Call Senior</span>
+                            </a>
+                          )}
                           <button
                             onClick={() => handleUpdateTaskStatus(task.id, 'in_progress')}
                             disabled={isBusy}

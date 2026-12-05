@@ -1,0 +1,30 @@
+# Copy to terraform.tfvars (never commit terraform.tfvars if populated with private IDs/emails).
+aws_region  = "ap-southeast-1"
+environment = "prod"
+github_repo = "SasiBuilds/careconnect_aws"
+
+# ==============================================================================
+# SAFE $0/NEAR-$0 BASELINE (RECOMMENDED WHILE USING CLOUD RUN + NEON POSTGRESQL)
+# ==============================================================================
+enable_vpc_network            = false
+enable_nat_gateway            = false
+enable_alb_ecs                = false
+enable_rds                    = false
+enable_secrets_manager        = false
+enable_container_insights     = false
+cloudwatch_log_retention_days = 7
+ecs_desired_count             = 0
+
+# AWS Budgets alert only (NOTE: alerts do NOT stop billing automatically!)
+enable_budget_alert      = true
+monthly_budget_limit_usd = "15"
+budget_alert_email       = ""
+
+# Populate these ONLY when flipping enable_alb_ecs = true:
+acm_certificate_arn = ""
+cors_origin         = ""
+
+# Keep false until AWS SNS SMS sandbox exit, DLT compliance (India), & spend limit are approved:
+aws_sns_enabled = false
+gemini_model    = "gemini-4-hydrogen"
+alarm_email     = ""
